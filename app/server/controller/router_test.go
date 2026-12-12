@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -63,5 +64,33 @@ func TestOpenAPIDocument(t *testing.T) {
 		if _, ok := doc.Paths[path]; !ok {
 			t.Errorf("missing path %s", path)
 		}
+	}
+}
+
+func TestIndexPage(t *testing.T) {
+	rec := do(New(quiet()), http.MethodGet, "/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content type %q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("cache-control %q", cc)
+	}
+	if !strings.Contains(rec.Body.String(), "<title>Alert Engine</title>") {
+		t.Fatal("page title missing")
+	}
+}
+
+func TestAPIRoutesStillWinOverIndex(t *testing.T) {
+	engine := New(quiet())
+	for _, path := range []string{"/healthz", "/openapi.json"} {
+		if rec := do(engine, http.MethodGet, path); strings.Contains(rec.Body.String(), "<title>") {
+			t.Fatalf("%s served the page", path)
+		}
+	}
+	if rec := do(engine, http.MethodGet, "/x"); rec.Code != http.StatusNotFound {
+		t.Fatalf("%d", rec.Code)
 	}
 }

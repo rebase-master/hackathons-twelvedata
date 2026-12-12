@@ -15,9 +15,16 @@ import (
 //go:embed openapi.json
 var openAPISpec []byte
 
+//go:embed index.html
+var indexPage []byte
+
 func New(logger *slog.Logger, registrars ...func(gin.IRouter)) *gin.Engine {
 	engine := gin.New()
 	engine.Use(recoverPanics(logger), logRequests(logger))
+	engine.GET("/", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "text/html; charset=utf-8", indexPage)
+	})
 	engine.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
