@@ -42,7 +42,7 @@ func New(ctx context.Context, repo *repository.Rules) (*Service, error) {
 }
 
 func (s *Service) Create(ctx context.Context, userID string, body []byte) (Rule, error) {
-	if err := validateUser(userID); err != nil {
+	if err := ValidateUser(userID); err != nil {
 		return Rule{}, err
 	}
 	rule, err := ParseRule(body)
@@ -65,7 +65,7 @@ func (s *Service) Create(ctx context.Context, userID string, body []byte) (Rule,
 }
 
 func (s *Service) List(ctx context.Context, userID string) ([]Rule, error) {
-	if err := validateUser(userID); err != nil {
+	if err := ValidateUser(userID); err != nil {
 		return nil, err
 	}
 	records, err := s.repo.ListByUser(ctx, userID)
@@ -84,7 +84,7 @@ func (s *Service) List(ctx context.Context, userID string) ([]Rule, error) {
 }
 
 func (s *Service) Delete(ctx context.Context, userID, ruleID string) error {
-	if err := validateUser(userID); err != nil {
+	if err := ValidateUser(userID); err != nil {
 		return err
 	}
 	deleted, err := s.repo.Delete(ctx, userID, ruleID)
@@ -167,7 +167,7 @@ func (s *Service) notify() {
 	}
 }
 
-func validateUser(userID string) error {
+func ValidateUser(userID string) error {
 	if n := utf8.RuneCountInString(userID); n < 1 || n > maxUserIDLen {
 		return invalid("user_id: received %d characters; send 1 to %d characters", n, maxUserIDLen)
 	}

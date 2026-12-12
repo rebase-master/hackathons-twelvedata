@@ -16,6 +16,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 
+	alertscontroller "github.com/rebase-master/hackathons-twelvedata/app/alerts/controller"
+	alertsrepository "github.com/rebase-master/hackathons-twelvedata/app/alerts/repository"
 	database "github.com/rebase-master/hackathons-twelvedata/app/database/repository"
 	rulescontroller "github.com/rebase-master/hackathons-twelvedata/app/rules/controller"
 	rulesrepository "github.com/rebase-master/hackathons-twelvedata/app/rules/repository"
@@ -62,7 +64,9 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, dbPath
 	}
 	gin.SetMode(gin.ReleaseMode)
 	srv := &http.Server{
-		Handler:           server.New(logger, rulescontroller.New(rulesService).Register),
+		Handler: server.New(logger,
+			rulescontroller.New(rulesService).Register,
+			alertscontroller.New(alertsrepository.NewAlerts(store)).Register),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
