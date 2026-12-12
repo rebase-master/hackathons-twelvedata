@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -70,6 +71,7 @@ type entry struct {
 }
 
 type call struct {
+	urgent atomic.Bool
 	done   chan struct{}
 	series Series
 	doc    any
@@ -111,7 +113,7 @@ func New(cfg Config) *Client {
 }
 
 func (c *Client) Series(ctx context.Context, endpoint, symbol string, params url.Values) (Series, error) {
-	pending := c.join(endpoint, symbol, params)
+	pending := c.join(ctx, endpoint, symbol, params)
 	select {
 	case <-pending.done:
 		return pending.series, pending.err
@@ -128,7 +130,7 @@ func groupKey(endpoint string, params url.Values) string {
 	return endpoint + "?" + params.Encode()
 }
 
-func (c *Client) join(endpoint, symbol string, params url.Values) *call {
+func (c *Client) join(ctx context.Context, endpoint, symbol string, params url.Values) *call {
 	key := cacheKey(endpoint, params, symbol)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,9 +142,11 @@ func (c *Client) join(endpoint, symbol string, params url.Values) *call {
 		delete(c.cache, key)
 	}
 	if existing, ok := c.inflight[key]; ok {
+		promote(ctx, existing)
 		return existing
 	}
 	pending := &call{done: make(chan struct{})}
+	promote(ctx, pending)
 	c.inflight[key] = pending
 	gk := groupKey(endpoint, params)
 	g := c.pending[gk]
@@ -182,7 +186,7 @@ func (c *Client) fetch(g *group) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	results := map[string]result{}
-	body, err := c.send(ctx, g.endpoint, c.seriesQuery(g))
+	body, err := c.send(ctx, g.endpoint, c.seriesQuery(g), g.urgent)
 	if err != nil {
 		for _, symbol := range g.symbols {
 			results[symbol] = result{err: err}
@@ -252,11 +256,11 @@ func (c *Client) seriesQuery(g *group) url.Values {
 	return query
 }
 
-func (c *Client) send(ctx context.Context, endpoint string, query url.Values) ([]byte, error) {
+func (c *Client) send(ctx context.Context, endpoint string, query url.Values, urgent func() bool) ([]byte, error) {
 	query.Set("apikey", c.cfg.APIKey)
 	target := c.cfg.BaseURL + "/" + endpoint + "?" + query.Encode()
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err := c.cfg.Limiter.Acquire(ctx); err != nil {
+		if err := c.cfg.Limiter.Acquire(ctx, urgent); err != nil {
 			return nil, err
 		}
 		status, header, body, err := c.get(ctx, target)
@@ -370,9 +374,9 @@ func closedBar(date, interval string, now time.Time) bool {
 
 func (c *Client) Document(ctx context.Context, endpoint, symbol string) (any, error) {
 	key := "document:" + endpoint + "?symbol=" + symbol
-	pending, owner := c.joinDocument(key)
+	pending, owner := c.joinDocument(ctx, key)
 	if owner {
-		go c.fetchDocument(key, endpoint, symbol)
+		go c.fetchDocument(key, endpoint, symbol, pending.urgent.Load)
 	}
 	select {
 	case <-pending.done:
@@ -382,7 +386,7 @@ func (c *Client) Document(ctx context.Context, endpoint, symbol string) (any, er
 	}
 }
 
-func (c *Client) joinDocument(key string) (*call, bool) {
+func (c *Client) joinDocument(ctx context.Context, key string) (*call, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if cached, ok := c.cache[key]; ok {
@@ -392,18 +396,20 @@ func (c *Client) joinDocument(key string) (*call, bool) {
 		delete(c.cache, key)
 	}
 	if existing, ok := c.inflight[key]; ok {
+		promote(ctx, existing)
 		return existing, false
 	}
 	pending := &call{done: make(chan struct{})}
+	promote(ctx, pending)
 	c.inflight[key] = pending
 	return pending, true
 }
 
-func (c *Client) fetchDocument(key, endpoint, symbol string) {
+func (c *Client) fetchDocument(key, endpoint, symbol string, urgent func() bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	res := result{}
-	body, err := c.send(ctx, endpoint, url.Values{"symbol": {symbol}})
+	body, err := c.send(ctx, endpoint, url.Values{"symbol": {symbol}}, urgent)
 	if err != nil {
 		res.err = err
 	} else {

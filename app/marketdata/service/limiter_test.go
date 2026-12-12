@@ -42,14 +42,14 @@ func TestLimiterAllowsLimitPerMinuteThenWaitsForNextMinute(t *testing.T) {
 	limiter, clock := newTestLimiter(3)
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if err := limiter.Acquire(ctx); err != nil {
+		if err := limiter.Acquire(ctx, urgent); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(clock.waits) != 0 {
 		t.Fatalf("waited before the limit: %v", clock.waits)
 	}
-	if err := limiter.Acquire(ctx); err != nil {
+	if err := limiter.Acquire(ctx, urgent); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.waits) != 1 || clock.waits[0] != 40*time.Second {
@@ -63,7 +63,7 @@ func TestLimiterAllowsLimitPerMinuteThenWaitsForNextMinute(t *testing.T) {
 func TestLimiterSyncTakesTheServerCount(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
 	limiter.Sync(0)
-	if err := limiter.Acquire(context.Background()); err != nil {
+	if err := limiter.Acquire(context.Background(), urgent); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.waits) != 1 {
@@ -71,7 +71,7 @@ func TestLimiterSyncTakesTheServerCount(t *testing.T) {
 	}
 	limiter.Sync(600)
 	for i := 0; i < 10; i++ {
-		_ = limiter.Acquire(context.Background())
+		_ = limiter.Acquire(context.Background(), urgent)
 	}
 	if len(clock.waits) != 1 {
 		t.Fatalf("10 credits were left: %v", clock.waits)
@@ -81,7 +81,7 @@ func TestLimiterSyncTakesTheServerCount(t *testing.T) {
 func TestLimiterExhaustBlocksUntilNextMinute(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
 	limiter.Exhaust()
-	if err := limiter.Acquire(context.Background()); err != nil {
+	if err := limiter.Acquire(context.Background(), urgent); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.waits) != 1 || clock.waits[0] != 40*time.Second {
@@ -92,11 +92,11 @@ func TestLimiterExhaustBlocksUntilNextMinute(t *testing.T) {
 func TestLimiterAcquireHonoursContext(t *testing.T) {
 	limiter := NewLimiter(1, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := limiter.Acquire(ctx); err != nil {
+	if err := limiter.Acquire(ctx, urgent); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
-	if err := limiter.Acquire(ctx); err == nil {
+	if err := limiter.Acquire(ctx, urgent); err == nil {
 		t.Fatal("a cancelled context must stop the wait")
 	}
 }
@@ -106,7 +106,7 @@ func TestLimiterIgnoresAServerCountHigherThanItsOwn(t *testing.T) {
 	limiter.Sync(100)
 	limiter.Sync(300)
 	for i := 0; i < 101; i++ {
-		if err := limiter.Acquire(context.Background()); err != nil {
+		if err := limiter.Acquire(context.Background(), urgent); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,13 +118,62 @@ func TestLimiterIgnoresAServerCountHigherThanItsOwn(t *testing.T) {
 func TestLimiterAdoptsALowerServerCount(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
 	for i := 0; i < 5; i++ {
-		_ = limiter.Acquire(context.Background())
+		_ = limiter.Acquire(context.Background(), urgent)
 	}
 	limiter.Sync(20)
 	for i := 0; i < 21; i++ {
-		_ = limiter.Acquire(context.Background())
+		_ = limiter.Acquire(context.Background(), urgent)
 	}
 	if len(clock.waits) != 1 {
 		t.Fatalf("only 20 credits were left; waits = %v", clock.waits)
+	}
+}
+
+func urgent() bool { return true }
+
+func background() bool { return false }
+
+func TestBackgroundCallersLeaveAShareOfTheMinuteToUrgentOnes(t *testing.T) {
+	limiter, clock := newTestLimiter(20)
+	for i := 0; i < 18; i++ {
+		if err := limiter.Acquire(context.Background(), background); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(clock.waits) != 0 {
+		t.Fatalf("waited too early: %v", clock.waits)
+	}
+	if err := limiter.Acquire(context.Background(), urgent); err != nil {
+		t.Fatal(err)
+	}
+	if err := limiter.Acquire(context.Background(), urgent); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 0 {
+		t.Fatalf("urgent callers must use the reserved credits at once: %v", clock.waits)
+	}
+	if err := limiter.Acquire(context.Background(), background); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) == 0 {
+		t.Fatal("a background caller must wait once only the reserve is left")
+	}
+}
+
+func TestBackgroundWaiterIsPromotedWithinASecond(t *testing.T) {
+	limiter, clock := newTestLimiter(20)
+	for i := 0; i < 18; i++ {
+		_ = limiter.Acquire(context.Background(), background)
+	}
+	polls := 0
+	promoted := func() bool {
+		polls++
+		return polls > 1
+	}
+	if err := limiter.Acquire(context.Background(), promoted); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 1 || clock.waits[0] > time.Second {
+		t.Fatalf("a promoted waiter must not sleep until the next minute: %v", clock.waits)
 	}
 }

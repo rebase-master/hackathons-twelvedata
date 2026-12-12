@@ -6,13 +6,16 @@ import (
 	"time"
 )
 
+const promotionPoll = time.Second
+
 type Limiter struct {
-	limit  int
-	now    func() time.Time
-	wait   func(ctx context.Context, d time.Duration) error
-	mu     sync.Mutex
-	window time.Time
-	used   int
+	limit   int
+	reserve int
+	now     func() time.Time
+	wait    func(ctx context.Context, d time.Duration) error
+	mu      sync.Mutex
+	window  time.Time
+	used    int
 }
 
 func NewLimiter(limit int, now func() time.Time) *Limiter {
@@ -20,14 +23,18 @@ func NewLimiter(limit int, now func() time.Time) *Limiter {
 }
 
 func NewTimedLimiter(limit int, now func() time.Time, wait func(ctx context.Context, d time.Duration) error) *Limiter {
-	return &Limiter{limit: limit, now: now, wait: wait}
+	return &Limiter{limit: limit, reserve: limit / 10, now: now, wait: wait}
 }
 
-func (l *Limiter) Acquire(ctx context.Context) error {
+func (l *Limiter) Acquire(ctx context.Context, urgent func() bool) error {
 	for {
-		delay, ok := l.take()
+		isUrgent := urgent()
+		delay, ok := l.take(isUrgent)
 		if ok {
 			return nil
+		}
+		if !isUrgent {
+			delay = min(delay, promotionPoll)
 		}
 		if err := l.wait(ctx, delay); err != nil {
 			return err
@@ -49,11 +56,15 @@ func (l *Limiter) Exhaust() {
 	l.used = l.limit
 }
 
-func (l *Limiter) take() (time.Duration, bool) {
+func (l *Limiter) take(urgent bool) (time.Duration, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.roll()
-	if l.used < l.limit {
+	ceiling := l.limit
+	if !urgent {
+		ceiling -= l.reserve
+	}
+	if l.used < ceiling {
 		l.used++
 		return 0, true
 	}

@@ -421,3 +421,58 @@ func TestDocumentExpiresAfterTwelveHours(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 2", up.calls.Load())
 	}
 }
+
+func TestInteractiveCallPromotesTheBackgroundCallItJoins(t *testing.T) {
+	clock := newClock()
+	up := newUpstream(t, echoSeries)
+	waiting := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	var sleeps atomic.Int32
+	limiter := NewTimedLimiter(10, clock.Now, func(ctx context.Context, d time.Duration) error {
+		sleeps.Add(1)
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-gate:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	for i := 0; i < 9; i++ {
+		if err := limiter.Acquire(context.Background(), background); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := New(Config{BaseURL: up.server.URL, APIKey: testKey, Now: clock.Now, Limiter: limiter, BatchWindow: time.Millisecond})
+	done := make(chan error, 2)
+	go func() {
+		_, err := client.Series(Background(context.Background()), "time_series", "AAPL", dailyParams)
+		done <- err
+	}()
+	<-waiting
+	go func() {
+		_, err := client.Series(context.Background(), "time_series", "AAPL", dailyParams)
+		done <- err
+	}()
+	key := cacheKey("time_series", dailyParams, "AAPL")
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		client.mu.Lock()
+		promoted := client.inflight[key].urgent.Load()
+		client.mu.Unlock()
+		if promoted {
+			break
+		}
+	}
+	close(gate)
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sleeps.Load() != 1 || up.calls.Load() != 1 {
+		t.Fatalf("sleeps %d calls %d: the promoted call must use the reserve without waiting for the next minute", sleeps.Load(), up.calls.Load())
+	}
+}
