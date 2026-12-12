@@ -45,3 +45,8 @@ func ReadBody(c *gin.Context, limit int64) ([]byte, bool) {
 	Fail(c, err)
 	return nil, false
 }
+
+func RuleNotFound(c *gin.Context, userID, ruleID string) {
+	Error(c, http.StatusNotFound,
+		fmt.Sprintf("rule_id: no rule %q for user %q; list rules with GET /users/%s/rules", ruleID, userID, userID))
+}

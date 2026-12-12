@@ -2,7 +2,6 @@ package controller
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -67,8 +66,7 @@ func (h *Controller) delete(c *gin.Context) {
 	err := h.svc.Delete(c.Request.Context(), userID, ruleID)
 	switch {
 	case errors.Is(err, rules.ErrNotFound):
-		response.Error(c, http.StatusNotFound,
-			fmt.Sprintf("rule_id: no rule %q for user %q; list rules with GET /users/%s/rules", ruleID, userID, userID))
+		response.RuleNotFound(c, userID, ruleID)
 	case err != nil:
 		response.Fail(c, err)
 	default:
