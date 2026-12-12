@@ -26,9 +26,17 @@ Condition: `all` (AND), `any` (OR), or a comparison `left op right`, nested to a
 
 `field` works the same for any endpoint: `statistics`, `earnings`, `income_statement`, `balance_sheet` and so on. A number in the path is an array index, and `0` is the first element, which for reports is the latest one: `earnings.earnings.0.surprise_prc`, `income_statement.income_statement.1.sales`. A `field` is the current value, so in `backtest` it's the same for every day of the window. If the path doesn't exist for a symbol, for example `earnings` for an ETF, every comparison with it is false.
 
+An indicator with several lines picks one with `output`, the line's key in the API response `values`: `macd`, `macd_signal`, `macd_hist` for `macd`; `upper_band`, `middle_band`, `lower_band` for `bbands`. Without `output` the rule uses the first line: `macd` and `upper_band`. For an unknown `output` the engine returns `400` with a reason.
+
+```json
+{"indicator": {"name": "macd", "interval": "1day", "output": "macd_signal"}}
+```
+
 Operators: `gt`, `gte`, `lt`, `lte` compare current values. `crosses_above` and `crosses_below` are true only at the moment of crossing: on the previous tick or candle `left ≤ right`, on this one `left > right` (and the reverse). Indicators are computed on closed candles, `price` on the tick.
 
 Intervals we test: `1min`, `5min`, `1h` on the stream, `1day` in daily rules. Others are up to you. For an unsupported interval the engine returns `400` with a reason.
+
+A rule that mixes stream intervals with `1day` indicators or `field` is up to you: accept it with semantics you document, or return `400` with a reason. Evals don't cover it, but we look at it in review: a crash or a silently wrong result costs points.
 
 ```json
 {
