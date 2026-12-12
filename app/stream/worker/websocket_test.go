@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -316,4 +317,39 @@ func TestLogsEachSubscriptionChange(t *testing.T) {
 	h.eventually("subscription logged", func() bool {
 		return strings.Contains(h.logs.String(), "websocket subscribed") && strings.Contains(h.logs.String(), "BTC/USD")
 	})
+}
+
+func TestThousandsOfSymbolsAreSubscribedInFewFrames(t *testing.T) {
+	h := start(t, time.Hour, noon)
+	h.server.frame(t)
+	for r := 0; r < 30; r++ {
+		symbols := make([]string, 100)
+		for i := range symbols {
+			symbols[i] = fmt.Sprintf(`"S%04d/USD"`, r*100+i)
+		}
+		h.rule("["+strings.Join(symbols, ",")+"]", `{"left":{"price":{}},"op":"gt","right":{"value":1}}`)
+	}
+	seen := map[string]bool{}
+	frames := 0
+	for len(seen) < 3000 {
+		var frame struct {
+			Action string
+			Params struct{ Symbols string }
+		}
+		if err := json.Unmarshal([]byte(h.server.frame(t)), &frame); err != nil || frame.Action != "subscribe" {
+			t.Fatalf("frame %+v: %v", frame, err)
+		}
+		symbols := strings.Split(frame.Params.Symbols, ",")
+		if len(symbols) > frameSymbols {
+			t.Fatalf("frame with %d symbols", len(symbols))
+		}
+		for _, s := range symbols {
+			seen[s] = true
+		}
+		frames++
+	}
+	if frames > 30 {
+		t.Fatalf("%d frames for 3000 symbols", frames)
+	}
+	t.Logf("3000 symbols subscribed in %d frames", frames)
 }

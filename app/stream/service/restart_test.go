@@ -23,7 +23,7 @@ type node struct {
 	ingest *Service
 }
 
-func boot(t *testing.T, path string) *node {
+func boot(t testing.TB, path string) *node {
 	t.Helper()
 	store, err := database.Open(path)
 	if err != nil {
