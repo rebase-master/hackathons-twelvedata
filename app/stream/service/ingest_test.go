@@ -18,6 +18,7 @@ import (
 
 type harness struct {
 	t      *testing.T
+	store  *database.Store
 	rules  *rules.Service
 	alerts *alertsrepository.Alerts
 	ingest *Service
@@ -39,7 +40,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, rules: ruleService, alerts: alertsRepo, ingest: ingest}
+	return &harness{t: t, store: store, rules: ruleService, alerts: alertsRepo, ingest: ingest}
 }
 
 func (h *harness) rule(symbols, condition string) rules.Rule {

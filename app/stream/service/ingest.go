@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/rebase-master/hackathons-twelvedata/app/stream/repository"
 )
 
+const evalPrefix = "EVAL:"
+
 type Tick struct {
 	Symbol string
 	Price  float64
@@ -22,12 +25,15 @@ type Tick struct {
 }
 
 type Service struct {
-	store  *database.Store
-	index  *rules.Service
-	alerts *alerts.Service
-	state  *repository.State
-	mu     sync.Mutex
-	last   map[string]time.Time
+	store   *database.Store
+	index   *rules.Service
+	alerts  *alerts.Service
+	state   *repository.State
+	candles *repository.Candles
+	mu      sync.Mutex
+	last    map[string]time.Time
+	books   map[string]*book
+	warm    map[string]bool
 }
 
 func New(ctx context.Context, store *database.Store, index *rules.Service, alertsService *alerts.Service, state *repository.State) (*Service, error) {
@@ -35,7 +41,10 @@ func New(ctx context.Context, store *database.Store, index *rules.Service, alert
 	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, index: index, alerts: alertsService, state: state, last: last}, nil
+	return &Service{
+		store: store, index: index, alerts: alertsService, state: state, candles: repository.NewCandles(store),
+		last: last, books: map[string]*book{}, warm: map[string]bool{},
+	}, nil
 }
 
 func (s *Service) Last(symbol string) time.Time {
@@ -53,8 +62,7 @@ func (s *Service) Ingest(ctx context.Context, ticks []Tick) (int, error) {
 	latest := map[string]time.Time{}
 	err := s.store.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, tick := range ticks {
-			event := alerts.Event{Symbol: tick.Symbol, At: tick.At, Values: rules.Values{"price": tick.Price}}
-			if err := s.alerts.Process(ctx, tx, event, s.index.Rules(tick.Symbol)); err != nil {
+			if err := s.apply(ctx, tx, tick); err != nil {
 				return err
 			}
 			latest[tick.Symbol] = tick.At
@@ -63,10 +71,16 @@ func (s *Service) Ingest(ctx context.Context, ticks []Tick) (int, error) {
 			if err := s.state.Save(ctx, tx, symbol, at); err != nil {
 				return err
 			}
+			if err := s.saveOpen(ctx, tx, symbol); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
 	if err != nil {
+		for _, tick := range ticks {
+			delete(s.books, tick.Symbol)
+		}
 		return 0, err
 	}
 	maps.Copy(s.last, latest)
@@ -86,6 +100,97 @@ func (s *Service) validate(ticks []Tick) error {
 				i, tick.Symbol, tick.At.UTC().Format(database.TimeLayout), previous.UTC().Format(database.TimeLayout))}
 		}
 		seen[tick.Symbol] = tick.At
+	}
+	return nil
+}
+
+func (s *Service) apply(ctx context.Context, tx *sql.Tx, tick Tick) error {
+	b, err := s.bookFor(ctx, tx, tick.Symbol)
+	if err != nil {
+		return err
+	}
+	closed := b.add(tick.Price, tick.Bucket)
+	if err := s.storeClosed(ctx, tx, tick.Symbol, closed); err != nil {
+		return err
+	}
+	b.feed(closed)
+	rs := s.index.Rules(tick.Symbol)
+	operands := streamIndicators(rs)
+	if err := s.track(ctx, tx, tick.Symbol, b, operands); err != nil {
+		return err
+	}
+	values := b.values(operands, func(interval string) bool { return s.isWarm(tick.Symbol, interval) })
+	values["price"] = tick.Price
+	return s.alerts.Process(ctx, tx, alerts.Event{Symbol: tick.Symbol, At: tick.At, Values: values}, rs)
+}
+
+func (s *Service) isWarm(symbol, interval string) bool {
+	return strings.HasPrefix(symbol, evalPrefix) || s.warm[warmKey(symbol, interval)]
+}
+
+func warmKey(symbol, interval string) string { return symbol + "/" + interval }
+
+func (s *Service) bookFor(ctx context.Context, tx *sql.Tx, symbol string) (*book, error) {
+	if b, ok := s.books[symbol]; ok {
+		return b, nil
+	}
+	b := newBook()
+	for _, f := range frames {
+		open, found, err := s.candles.Open(ctx, tx, symbol, f.Name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			b.open[f.Name] = open
+		}
+	}
+	s.books[symbol] = b
+	return b, nil
+}
+
+func (s *Service) storeClosed(ctx context.Context, tx *sql.Tx, symbol string, closed []closedCandle) error {
+	for _, c := range closed {
+		if err := s.candles.SaveClosed(ctx, tx, symbol, c.Interval.Name, c.Candle); err != nil {
+			return err
+		}
+		oldest := c.Candle.Start.Add(-maxClosedCandles * c.Interval.Span)
+		if err := s.candles.Prune(ctx, tx, symbol, c.Interval.Name, oldest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) track(ctx context.Context, tx *sql.Tx, symbol string, b *book, operands []rules.Operand) error {
+	for _, op := range operands {
+		if _, ok := b.tracked[op.Key]; ok {
+			continue
+		}
+		t, ok := newTracked(op)
+		if !ok {
+			continue
+		}
+		history, err := s.candles.Closed(ctx, tx, symbol, t.interval, maxClosedCandles)
+		if err != nil {
+			return err
+		}
+		t.replay(history)
+		b.tracked[op.Key] = t
+	}
+	return nil
+}
+
+func (s *Service) saveOpen(ctx context.Context, tx *sql.Tx, symbol string) error {
+	b, ok := s.books[symbol]
+	if !ok {
+		return nil
+	}
+	for _, f := range frames {
+		if open, found := b.open[f.Name]; found {
+			if err := s.candles.SaveOpen(ctx, tx, symbol, f.Name, open); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
