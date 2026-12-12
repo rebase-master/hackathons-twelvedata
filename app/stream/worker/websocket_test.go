@@ -114,6 +114,7 @@ func (b *lockedBuffer) String() string {
 
 type harness struct {
 	t      *testing.T
+	store  *database.Store
 	server *fakeServer
 	rules  *rules.Service
 	ingest *stream.Service
@@ -123,7 +124,12 @@ type harness struct {
 
 func start(t *testing.T, heartbeat time.Duration, now time.Time) *harness {
 	t.Helper()
-	store, err := database.Open(filepath.Join(t.TempDir(), "engine.db"))
+	return startAt(t, filepath.Join(t.TempDir(), "engine.db"), heartbeat, now)
+}
+
+func startAt(t *testing.T, path string, heartbeat time.Duration, now time.Time) *harness {
+	t.Helper()
+	store, err := database.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +143,7 @@ func start(t *testing.T, heartbeat time.Duration, now time.Time) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, server: newFakeServer(t), rules: ruleService, ingest: ingest, alerts: alertsRepo, logs: &lockedBuffer{}}
+	h := &harness{t: t, store: store, server: newFakeServer(t), rules: ruleService, ingest: ingest, alerts: alertsRepo, logs: &lockedBuffer{}}
 	h.rule(`["BTC/USD"]`, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)
 	h.worker(heartbeat, now)
 	return h
