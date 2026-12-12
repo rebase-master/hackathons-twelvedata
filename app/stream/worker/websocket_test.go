@@ -259,7 +259,7 @@ func TestReconnectsAndResubscribesEverything(t *testing.T) {
 	})
 }
 
-func TestForwardsPricesWithClampedIncreasingTimes(t *testing.T) {
+func TestForwardsPricesWithTheReceiveTimeAndIncreasingTimes(t *testing.T) {
 	h := start(t, time.Hour, noon)
 	conn := h.server.conn(t)
 	h.server.frame(t)
@@ -275,14 +275,13 @@ func TestForwardsPricesWithClampedIncreasingTimes(t *testing.T) {
 	}
 }
 
-func TestLateMinuteIsClampedToItsLastMillisecond(t *testing.T) {
+func TestTickWithAPastMinuteStillGetsTheReceiveTime(t *testing.T) {
 	h := start(t, time.Hour, noon)
 	conn := h.server.conn(t)
 	h.server.frame(t)
 	stale := noon.Add(-2 * time.Hour).Truncate(time.Minute)
 	h.server.push(t, conn, priceEvent("BTC/USD", 10, stale))
-	want := stale.Add(time.Minute - time.Millisecond)
-	h.eventually("tick ingested", func() bool { return h.ingest.Last("BTC/USD").Equal(want) })
+	h.eventually("tick ingested", func() bool { return h.ingest.Last("BTC/USD").Equal(noon) })
 }
 
 func TestSendsHeartbeats(t *testing.T) {

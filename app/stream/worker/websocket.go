@@ -180,7 +180,7 @@ func (w *Worker) forward(ctx context.Context, prices []price) {
 		if !ok {
 			previous = w.ingest.Last(p.Symbol)
 		}
-		at := Stamp(p.Minute, p.Received, previous)
+		at := Stamp(p.Received, previous)
 		w.previous[p.Symbol] = at
 		ticks[i] = stream.Tick{Symbol: p.Symbol, Price: p.Price, At: at, Bucket: p.Minute}
 	}
