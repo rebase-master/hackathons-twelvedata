@@ -1,6 +1,7 @@
 package controller
 
 import (
+	_ "embed"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,11 +12,17 @@ import (
 	"github.com/rebase-master/hackathons-twelvedata/app/server/response"
 )
 
+//go:embed openapi.json
+var openAPISpec []byte
+
 func New(logger *slog.Logger, registrars ...func(gin.IRouter)) *gin.Engine {
 	engine := gin.New()
 	engine.Use(recoverPanics(logger), logRequests(logger))
 	engine.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	engine.GET("/openapi.json", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/json", openAPISpec)
 	})
 	for _, register := range registrars {
 		register(engine)

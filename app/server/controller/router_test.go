@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,5 +41,27 @@ func TestPanicBecomesInternalError(t *testing.T) {
 	rec := do(New(quiet(), boom), http.MethodGet, "/boom")
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != `{"error":"internal error"}` {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestOpenAPIDocument(t *testing.T) {
+	rec := do(New(quiet()), http.MethodGet, "/openapi.json")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("%d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var doc struct {
+		OpenAPI string                    `json:"openapi"`
+		Paths   map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.OpenAPI != "3.1.0" {
+		t.Fatalf("openapi = %q", doc.OpenAPI)
+	}
+	for _, path := range []string{"/users/{user_id}/rules", "/users/{user_id}/rules/{rule_id}", "/users/{user_id}/alerts", "/users/{user_id}/rules/{rule_id}/backtest", "/eval/ticks"} {
+		if _, ok := doc.Paths[path]; !ok {
+			t.Errorf("missing path %s", path)
+		}
 	}
 }
