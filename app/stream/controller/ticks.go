@@ -1,8 +1,6 @@
 package controller
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -20,7 +18,6 @@ import (
 const (
 	maxBodyBytes = 8 << 20
 	evalPrefix   = "EVAL:"
-	bearerPrefix = "Bearer "
 
 	bodyHint      = `send {"ticks": [{"symbol": "EVAL:A", "price": 1.0849, "timestamp": "2026-12-12T15:00:00.120Z"}]}`
 	tickHint      = `send an object {"symbol", "price", "timestamp"}`
@@ -29,27 +26,12 @@ const (
 	timestampHint = `send an RFC 3339 time such as 2026-12-12T15:00:00.120Z`
 )
 
-type Controller struct {
-	ingest *stream.Service
-	token  [sha256.Size]byte
-	secret bool
-}
+type Controller struct{ ingest *stream.Service }
 
-func New(ingest *stream.Service, token string) *Controller {
-	return &Controller{ingest: ingest, token: sha256.Sum256([]byte(token)), secret: token != ""}
-}
+func New(ingest *stream.Service) *Controller { return &Controller{ingest: ingest} }
 
 func (h *Controller) Register(r gin.IRouter) {
-	r.Group("/eval", h.authorize).POST("/ticks", h.ticks)
-}
-
-func (h *Controller) authorize(c *gin.Context) {
-	given, found := strings.CutPrefix(c.GetHeader("Authorization"), bearerPrefix)
-	sum := sha256.Sum256([]byte(given))
-	if !found || !h.secret || subtle.ConstantTimeCompare(sum[:], h.token[:]) != 1 {
-		response.Error(c, http.StatusUnauthorized,
-			"authorization: missing or invalid bearer token; send Authorization: Bearer <token>")
-	}
+	r.POST("/eval/ticks", h.ticks)
 }
 
 func (h *Controller) ticks(c *gin.Context) {

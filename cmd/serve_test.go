@@ -28,8 +28,8 @@ func TestSettingsFromEnv(t *testing.T) {
 			t.Fatalf("WEBSOCKET=%q must leave the worker off", value)
 		}
 	}
-	cfg, err = settingsFromEnv(env(map[string]string{"WEBSOCKET": "on", "TWELVEDATA_API_KEY": "k", "PORT": "9", "EVAL_TOKEN": "t"}))
-	if err != nil || !cfg.WebSocket || cfg.APIKey != "k" || cfg.Port != "9" || cfg.EvalToken != "t" {
+	cfg, err = settingsFromEnv(env(map[string]string{"WEBSOCKET": "on", "TWELVEDATA_API_KEY": "k", "PORT": "9"}))
+	if err != nil || !cfg.WebSocket || cfg.APIKey != "k" || cfg.Port != "9" {
 		t.Fatalf("on: %+v, %v", cfg, err)
 	}
 	if _, err := settingsFromEnv(env(map[string]string{"WEBSOCKET": "on"})); err == nil {

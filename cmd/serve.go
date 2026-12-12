@@ -62,7 +62,6 @@ func init() {
 type settings struct {
 	Port         string
 	DBPath       string
-	EvalToken    string
 	APIKey       string
 	WebSocket    bool
 	WebSocketURL string
@@ -72,7 +71,6 @@ func settingsFromEnv(get func(string) string) (settings, error) {
 	cfg := settings{
 		Port:         orDefault(get("PORT"), defaultPort),
 		DBPath:       orDefault(get("DB_PATH"), defaultDBPath),
-		EvalToken:    get("EVAL_TOKEN"),
 		APIKey:       get("TWELVEDATA_API_KEY"),
 		WebSocket:    get("WEBSOCKET") == "on",
 		WebSocketURL: webSocketURL,
@@ -121,7 +119,7 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 		Handler: server.New(logger,
 			rulescontroller.New(rulesService).Register,
 			alertscontroller.New(alertsRepo).Register,
-			streamcontroller.New(ingest, cfg.EvalToken).Register),
+			streamcontroller.New(ingest).Register),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -23,9 +23,7 @@ import (
 	stream "github.com/rebase-master/hackathons-twelvedata/app/stream/service"
 )
 
-const token = "secret-token"
-
-func newServer(t *testing.T, configured string) http.Handler {
+func newServer(t *testing.T) http.Handler {
 	t.Helper()
 	store, err := database.Open(filepath.Join(t.TempDir(), "engine.db"))
 	if err != nil {
@@ -45,7 +43,7 @@ func newServer(t *testing.T, configured string) http.Handler {
 	return server.New(logger,
 		rulescontroller.New(ruleService).Register,
 		alertscontroller.New(alertsRepo).Register,
-		New(ingest, configured).Register)
+		New(ingest).Register)
 }
 
 func do(h http.Handler, method, path, auth, body string) *httptest.ResponseRecorder {
@@ -59,7 +57,7 @@ func do(h http.Handler, method, path, auth, body string) *httptest.ResponseRecor
 }
 
 func post(h http.Handler, body string) *httptest.ResponseRecorder {
-	return do(h, http.MethodPost, "/eval/ticks", "Bearer "+token, body)
+	return do(h, http.MethodPost, "/eval/ticks", "", body)
 }
 
 func errorOf(rec *httptest.ResponseRecorder) string {
@@ -70,18 +68,13 @@ func errorOf(rec *httptest.ResponseRecorder) string {
 	return body.Error
 }
 
-func TestTokenIsRequired(t *testing.T) {
-	const want = "authorization: missing or invalid bearer token; send Authorization: Bearer <token>"
+func TestNoAuthorizationIsNeeded(t *testing.T) {
+	h := newServer(t)
 	body := `{"ticks":[{"symbol":"EVAL:A","price":1,"timestamp":"2026-12-12T15:00:00Z"}]}`
-	h := newServer(t, token)
-	for name, auth := range map[string]string{"none": "", "wrong": "Bearer nope", "scheme": "Basic " + token, "bare": token} {
-		if rec := do(h, http.MethodPost, "/eval/ticks", auth, body); rec.Code != http.StatusUnauthorized || errorOf(rec) != want {
+	for name, auth := range map[string]string{"none": "", "unrelated": "Bearer anything"} {
+		if rec := do(h, http.MethodPost, "/eval/ticks", auth, body); rec.Code != http.StatusOK || rec.Body.String() != `{"accepted":1}` {
 			t.Fatalf("%s: status %d body %s", name, rec.Code, rec.Body)
 		}
-	}
-	unconfigured := newServer(t, "")
-	if rec := do(unconfigured, http.MethodPost, "/eval/ticks", "Bearer ", body); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("empty token: status %d", rec.Code)
 	}
 }
 
@@ -104,7 +97,7 @@ func TestEveryTickFieldIsValidated(t *testing.T) {
 		{"missing timestamp", `{"ticks": [{"symbol":"EVAL:A","price":1}]}`, `ticks[0].timestamp: missing; send an RFC 3339 time such as 2026-12-12T15:00:00.120Z`},
 		{"bad timestamp", `{"ticks": [{"symbol":"EVAL:A","price":1,"timestamp":"noon"}]}`, `ticks[0].timestamp: received "noon"; send an RFC 3339 time such as 2026-12-12T15:00:00.120Z`},
 	}
-	h := newServer(t, token)
+	h := newServer(t)
 	for _, tc := range tests {
 		rec := post(h, tc.body)
 		if rec.Code != http.StatusBadRequest || errorOf(rec) != tc.reason {
@@ -114,7 +107,7 @@ func TestEveryTickFieldIsValidated(t *testing.T) {
 }
 
 func TestAcceptedBatchIsReadableImmediately(t *testing.T) {
-	h := newServer(t, token)
+	h := newServer(t)
 	rule := do(h, http.MethodPost, "/users/u1/rules", "", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":1.085}}}`)
 	if rule.Code != http.StatusCreated {
 		t.Fatalf("rule: %d %s", rule.Code, rule.Body)
@@ -142,7 +135,7 @@ func TestAcceptedBatchIsReadableImmediately(t *testing.T) {
 }
 
 func TestRejectedBatchAppliesNothing(t *testing.T) {
-	h := newServer(t, token)
+	h := newServer(t)
 	do(h, http.MethodPost, "/users/u1/rules", "", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`)
 	rec := post(h, `{"ticks":[
 		{"symbol":"EVAL:A","price":5,"timestamp":"2026-12-12T15:00:00.480Z"},
@@ -157,7 +150,7 @@ func TestRejectedBatchAppliesNothing(t *testing.T) {
 }
 
 func TestOversizedBodyIsRejected(t *testing.T) {
-	h := newServer(t, token)
+	h := newServer(t)
 	rec := post(h, `{"ticks":[`+strings.Repeat(" ", maxBodyBytes)+`]}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "body: larger than") {
 		t.Fatalf("status %d body %.80s", rec.Code, rec.Body)
