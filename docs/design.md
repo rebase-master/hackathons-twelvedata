@@ -19,6 +19,7 @@ app/stream/service              Ingest: the one tick pipeline (order check, eval
 app/stream/repository           stream_state table
 app/stream/controller           POST /eval/ticks (public, no authentication)
 app/stream/worker               Twelve Data WebSocket client: subscribe, heartbeat, reconnect, forward ticks to Ingest
+app/indicators/service          stream indicator registry (sma, ema, rsi, macd, bbands, roc): parameter specs and incremental math (§11)
 app/marketdata/service          Twelve Data REST client: limiter (610/min), response cache, in-flight sharing, 429 handling
 app/daily/service               daily data sources registry, Days (closed candles + operand values), Backtest
 app/daily/controller            GET /users/:user_id/rules/:rule_id/backtest
@@ -233,7 +234,7 @@ An operand's mode: `value`, `price` → Any; `indicator` with interval `1min`, `
 | --- | --- | --- | --- |
 | only `value` / `price` | 201, `stream` | every tick (WebSocket, or `/eval/ticks` for `EVAL:`) | daily closes |
 | any `1day` indicator or `field` (with price/value) | 201, `daily` | daily worker, each new closed candle | daily closes |
-| any stream-interval indicator (with price/value) | 201, `stream` | every tick; indicator undefined (false) until level 4 | 400 |
+| any stream-interval indicator (with price/value) | 201, `stream` | every tick; indicators from candles built from ticks (§11) | 400 |
 | daily operand and stream-interval indicator together | 400 | — | — |
 | `daily` rule with an `EVAL:` symbol | 400 | — | — |
 
@@ -461,4 +462,145 @@ Done on `main`: condition core (`app/rules/service/{registry,condition,evaluate}
 12. Credits at scale: `app/marketdata/service/batch.go` (pending groups by (endpoint, params), 100 ms / 120 symbols, split of the keyed response into per-symbol parsed cache entries, per-symbol error objects), `app/marketdata/service/batch_test.go` (250 concurrent symbols → 3 upstream calls; mixed ok/error parts; single-symbol shape detected from the body), `app/daily/worker/daily.go` (issue `Days` for all symbols of a run concurrently with a bound of 256 so their requests land in the same groups), README section "How credits are spent".
 13. Stream at scale: `app/alerts/service/cache.go` (write-through in-memory firing state keyed by (rule_id, symbol), loaded lazily, updated only after commit), `app/alerts/service/cache_test.go`, `app/stream/service/ingest_bench_test.go` (thousands of rules over hundreds of symbols, tick latency well under 1 s).
 
-Level 4 (stream indicators: candle builder in `app/stream/service/candles.go` bucketing by `Tick.Bucket`, incremental `sma`, `ema`, `rsi`, `macd`, `bbands`, `roc`, warm-up from batched intraday `/time_series` with `timezone=UTC`, `candle_state` in the Ingest transaction) is outside this order and reuses the same registries. Level 8 news source: `GET /press_releases?symbol=S&outputsize=N` (single-symbol, 1 credit; items newest first with a stable string `id`, `datetime` RFC 3339, `title`; empty for crypto and forex); a news rule fires once per new `id`. No further design yet.
+Level 4 (stream indicators) is designed in §11 with its own build order. Level 8 news source: `GET /press_releases?symbol=S&outputsize=N` (single-symbol, 1 credit; items newest first with a stable string `id`, `datetime` RFC 3339, `title`; empty for crypto and forex); a news rule fires once per new `id`. No further design yet.
+
+## 11. Level 4: indicators on the stream
+
+Candles are built from ticks inside `Ingest`; indicators are updated on each closed candle; their values join `Values` before the existing `alerts.Process`. Nothing else evaluates rules.
+
+### 11.1 Candles (`app/stream/service/candles.go`)
+
+```go
+type Candle struct {
+    Start                  time.Time
+    Open, High, Low, Close float64
+}
+```
+
+- Intervals and spans: `1min` = 1 min, `5min` = 5 min, `1h` = 1 h. Bucket start = `tick.Bucket.UTC().Truncate(span)`; `time.Truncate` counts from the zero time, so these buckets align to UTC (`:00`, `:05`, ..., the full hour). Live ticks have `Bucket` = API minute and `EVAL:` ticks `Bucket` = their own timestamp (§8, unchanged).
+- Open candle per (symbol, interval): first tick of a bucket sets `Open = High = Low = Close = price`; later ticks of the bucket update `High`, `Low`, `Close`. A tick whose bucket start is after the open candle's start closes the open candle (it becomes a closed candle) and opens a new one with that tick. A tick whose bucket start is before the open candle's start (late live tick) updates the open candle as if it belonged to it. The same rule closes live and `EVAL:` candles: a candle closes only when the first tick of a later interval arrives, never on a timer.
+- Gaps: intervals with no tick produce no candle. The API does not create bars for intervals without trades either (forex has no weekend bars), and indicators count candles, not clock intervals, so a synthetic flat candle would shift every value. The next candle after a gap simply follows the previous one.
+- Which pairs: every symbol that receives ticks keeps candles for all three intervals, from its first tick. Building costs O(1) per tick per interval and makes a rule created later see the history it would have had (for `EVAL:` symbols that is the only history there is). Indicator states (§11.3) exist only for operand keys referenced by current stream rules.
+- Closed candles live in the database, not in memory: at most 2000 per (symbol, interval). The longest accepted period is 200 (§11.2); the longest lookback is `macd` with `slow_period + signal_period - 1 ≤ 399` candles, and 2000 candles leave at least 1600 candles of convergence for the smoothed indicators, where the weight of the seed is at most `(1 - 1/200)^1600 ≈ 3e-4` (Wilder `rsi`, the slowest), far inside 0.5%. Memory per symbol is three open candles plus the indicator states.
+
+### 11.2 Indicator registry (`app/indicators/service`)
+
+A new domain with only a service package, imported by `rules/service` (validation) and `stream/service` (computation); it imports nothing from `app/`.
+
+```go
+type Indicator interface {
+    Update(x float64)       // x: the series_type value of one closed candle
+    Value() (float64, bool) // false until enough candles
+}
+
+type Param struct {
+    Name    string
+    Default string
+    Check   func(value string) error // returns the "<what is allowed>" part of the 400 text
+}
+
+type Spec struct {
+    Name    string
+    Params  []Param
+    Outputs []string                                   // first is the default; one entry for single-output indicators
+    New     func(p map[string]string) Indicator        // p has every Param filled with its default; p["output"] is set
+}
+
+var Specs = []Spec{sma, ema, rsi, macd, bbands, roc}
+func Lookup(name string) (Spec, bool)
+func Source(c Candle, seriesType string) float64 // open, high, low, close
+```
+
+`rules/service.indicatorOutputs` is removed; `IndicatorOutput` and the `output` check read `Spec.Outputs` (daily pass-through indicators keep their current behaviour: `macd`/`bbands` outputs checked, others free). A seventh indicator is one `Spec` value appended to `Specs`; nothing else changes.
+
+Parameters (stream intervals only; `1day` indicators stay pass-through to the API with today's rules):
+
+| Indicator | Parameters and defaults | Outputs | First value after N closed candles |
+| --- | --- | --- | --- |
+| `sma` | `time_period` 9, `series_type` close | `sma` | N = `time_period` |
+| `ema` | `time_period` 9, `series_type` close | `ema` | N = `time_period` |
+| `rsi` | `time_period` 14, `series_type` close | `rsi` | N = `time_period` + 1 |
+| `macd` | `fast_period` 12, `slow_period` 26, `signal_period` 9, `series_type` close | `macd`, `macd_signal`, `macd_hist` | N = `slow_period` + `signal_period` − 1 (all three outputs at once) |
+| `bbands` | `time_period` 20, `sd` 2, `ma_type` SMA, `series_type` close | `upper_band`, `middle_band`, `lower_band` | N = `time_period` |
+| `roc` | `time_period` 9, `series_type` close | `roc` | N = `time_period` + 1 |
+
+Allowed values: `time_period`, `fast_period`, `slow_period` integers 2–200 (`roc` 1–200); `signal_period` integer 1–200; `fast_period` must be less than `slow_period`; `sd` a number > 0 and ≤ 10; `ma_type` only `SMA` (case-insensitive); `series_type` one of `open`, `high`, `low`, `close`; `output` one of `Outputs`. Numbers arrive as the canonical strings `parseParams` already produces.
+
+Formulas (TA-Lib conventions, which the API follows). `x_1, x_2, ...` are the series values of closed candles, oldest first; `t` is the latest.
+
+- `sma(n)`: `mean(x_{t-n+1..t})`. Ring buffer of n values and a running sum: O(1).
+- `ema(n)`: `k = 2/(n+1)`. At `t = n`: `e = mean(x_1..x_n)`. After: `e = e + k·(x_t − e)`. Buffer only until seeded: O(1).
+- `rsi(n)`: `d_t = x_t − x_{t−1}`, `g = max(d,0)`, `l = max(−d,0)`. At `t = n+1`: `G = mean(g_2..g_{n+1})`, `L = mean(l_2..l_{n+1})`. After: `G = (G·(n−1) + g_t)/n`, `L = (L·(n−1) + l_t)/n`. Value `100·G/(G+L)`, and `0` when `G+L = 0` (TA-Lib). O(1).
+- `macd(f, s, sig)`: slow EMA `k_s = 2/(s+1)` seeded at `t = s` with `mean(x_1..x_s)`; fast EMA `k_f = 2/(f+1)` seeded at the same candle `t = s` with `mean(x_{s−f+1}..x_s)` (TA-Lib aligns both EMAs to start at the slow seed; earlier values do not enter the fast EMA). From `t = s` on, both EMAs update on every candle and `m_t = fast − slow`. Signal: EMA of `m` with `k = 2/(sig+1)`, seeded with `mean(m_s..m_{s+sig−1})` at `t = s+sig−1`. Outputs from that candle: `macd = m_t`, `macd_signal = signal`, `macd_hist = m_t − signal`. O(1) after a buffer of `s` values.
+- `bbands(n, sd)`: `mid = mean(x_{t−n+1..t})`, `σ = sqrt(mean(x²) − mid²)` over the same window (population; clamp a negative radicand to 0), `upper = mid + sd·σ`, `lower = mid − sd·σ`. Ring buffer with running sum and sum of squares: O(1).
+- `roc(n)`: `100·(x_t − x_{t−n})/x_{t−n}`, and `0` when `x_{t−n} = 0`. Ring buffer of n+1 values: O(1).
+
+400 texts for stream-interval indicators (`rules/service.parseIndicator`, after the interval is known to be a stream interval):
+
+| Case | Reason |
+| --- | --- |
+| name not in `Specs` | `condition.left.indicator.name: "adx" is not available on stream intervals; stream indicators: sma, ema, rsi, macd, bbands, roc (or use interval 1day for any API indicator)` |
+| unknown parameter | `condition.left.indicator.fast_period: not a parameter of rsi on stream intervals; allowed: time_period, series_type, output` |
+| out of range / wrong type | `condition.left.indicator.time_period: received 0; send an integer from 2 to 200` |
+| `series_type` | `condition.left.indicator.series_type: received "hl2"; allowed: open, high, low, close` |
+| `ma_type` | `condition.left.indicator.ma_type: received "EMA"; only SMA is supported on stream intervals` |
+| `sd` | `condition.left.indicator.sd: received -1; send a number greater than 0 and at most 10` |
+| `fast_period >= slow_period` | `condition.left.indicator.fast_period: received 26 with slow_period 12; fast_period must be less than slow_period` |
+| `output` | existing text (§5), listing `Spec.Outputs` |
+
+The operand key is unchanged (given parameters only), so `{"name":"rsi","interval":"5min"}` and `{"name":"rsi","interval":"5min","time_period":14}` are separate keys with equal values; that costs one extra O(1) state and nothing else.
+
+### 11.3 Indicator state and replay
+
+`stream/service` keeps, per symbol: the three open candles and `map[operandKey]*tracked` with `tracked{interval, seriesType string; ind Indicator}`. On every closed candle of an interval, each tracked indicator of that interval gets `Update(Source(candle, seriesType))`.
+
+A key referenced by a stream rule but not yet tracked is created on the first tick of its symbol that needs it: `Spec.New(params)`, then replay of the stored closed candles of that (symbol, interval), oldest first, through `Update` (at most 2000, one indexed `SELECT` inside the Ingest transaction). Startup, restart, a rule created after ticks, and recovery from a failed batch all use this one replay path. An indicator state is therefore a pure function of the stored closed candles and is never persisted.
+
+### 11.4 Values at a tick
+
+`Ingest`, per tick, inside the transaction:
+
+1. Update the three candles (closing those whose interval ended; each closed candle is inserted (§11.6) and fed to the tracked indicators of its interval).
+2. `Values{"price": price}` plus, for every stream indicator operand key in `index.Rules(symbol)`, `ind.Value()` when defined and the pair is warm (§11.5); otherwise the key is absent, so the leaf is undefined (false).
+3. `alerts.Process(...)` unchanged.
+
+So a rule sees the indicator as of the last closed candle; on the tick that closes a candle it sees the updated value together with that tick's price. Previous values for `crosses_*` are the leaf's values at the previous evaluation of the rule on that symbol (§3), i.e. the indicator as of the previous tick: an indicator-vs-constant crossing can only become true on a candle-closing tick, a price-vs-indicator crossing on any tick. No second evaluation path exists.
+
+### 11.5 Warm-up for market symbols (`app/stream/worker/warmup.go`)
+
+- Pairs to warm: (symbol, interval) for every stream indicator operand on a non-`EVAL:` symbol of a stream rule. `EVAL:` pairs are never warmed and count as warm from their first candle.
+- When: at start for all pairs, and after every rules change for new pairs (the existing `OnChange` hook), in the warm-up goroutine, never on a request path. A pair is warmed once per process (a restart warms again, which fills the downtime gap). A failed fetch is retried after 60 s.
+- Call: `client.Series(ctx, "time_series", symbol, {interval, outputsize: 2000})`. The client already adds `timezone=UTC`, parses numbers, batches up to 120 symbols per (interval, outputsize) for 1 credit, and drops the forming bar (`start + span > now`). Cost: one credit per interval per 120 symbols per process start.
+- Join: `stream.Service.Warm(ctx, symbol, interval string, bars []Candle) error` takes the Ingest mutex and one `WriteTx`: upsert every bar whose start is before the open candle's start (all bars if there is no open candle) into `candles` (API bars replace locally built ones with the same start), prune to 2000, then drop the tracked indicators of that pair (they are replayed on the next tick) and mark the pair warm. Bars at or after the open candle's start are ignored, so the open candle continues from ticks with no duplicate; the API's newest closed bar ends where the local open candle starts or earlier, so there is no gap.
+- Until a pair is warm, its indicator operands are undefined (the leaf is false); price leaves work as before.
+
+### 11.6 Persistence and atomicity
+
+New table, added to `schema.sql` with `IF NOT EXISTS` (applied on every start, so the deployed database gets it at the next deploy):
+
+```sql
+CREATE TABLE IF NOT EXISTS candles (
+    symbol   TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    start    TEXT NOT NULL,
+    open     REAL NOT NULL,
+    high     REAL NOT NULL,
+    low      REAL NOT NULL,
+    close    REAL NOT NULL,
+    PRIMARY KEY (symbol, interval, start)
+) WITHOUT ROWID;
+```
+
+- `candles`: one row per closed candle, inserted in the Ingest transaction of the tick that closed it (`INSERT ... ON CONFLICT DO UPDATE`), then `DELETE FROM candles WHERE symbol=? AND interval=? AND start < ?` with `start − 2000·span` (keeps at most 2000; gaps keep fewer).
+- `candle_state` (existing, unchanged): the open candle per (symbol, interval), `state` = JSON `{"start":"<TimeLayout>","open":..,"high":..,"low":..,"close":..}`, upserted once per touched (symbol, interval) at the end of each Ingest batch, like `stream_state`.
+- All of it commits with the firing state and alerts of the same batch, or not at all.
+- Failed batch: validation still happens before any change, so a 400 touches nothing. If the transaction fails after candles changed in memory, Ingest deletes the in-memory candle and indicator state of every symbol in the batch; the next tick of such a symbol reloads its open candles from `candle_state` and replays indicators from `candles`, i.e. the last committed state.
+- After `kill -9`: the same lazy load, on the first tick of each symbol. Warm flags are in memory only, so market pairs warm again.
+
+### 11.7 Build order (level 4)
+
+15. Indicator math: `app/indicators/service/registry.go` (Spec, Param checks, defaults, Lookup, Source), `app/indicators/service/indicators.go` (the six implementations), `app/indicators/service/indicators_test.go` (hand-computed short series: exact values and the first-defined candle count of every indicator and output; `rsi` 0 on a flat series; `roc` with a zero base; `bbands` population σ; `macd` with fast/slow alignment), `app/indicators/service/golden_test.go` with `app/indicators/service/testdata/btcusd_5min/{time_series,sma,ema,rsi,macd,bbands,roc}.json`. The fixtures are API responses for `BTC/USD`, `interval=5min`, `outputsize=1000`, `timezone=UTC`, default parameters plus `time_period=20` for `sma`/`ema`, fetched once at the same minute by the implementer with the key from `.env` (never printed or committed; strip nothing else). The test feeds the `time_series` closes oldest first and compares every API value from bar 400 on: `sma`, `bbands`, `roc` within 1e-6 relative (same window, exact); `ema`, `rsi`, `macd` within 0.1% relative, or 1e-4 of the close for `macd`/`macd_hist`/`macd_signal` (they cross zero, where a relative bound is meaningless). Bars whose datetime appears in only one file are skipped.
+16. Rule validation: `app/rules/service/registry.go` (stream indicators checked against `indicators.Specs`, `indicatorOutputs` replaced by `Spec.Outputs`), `app/rules/service/condition_test.go` (every 400 of §11.2; daily `adx` still accepted), `app/server/controller/openapi.json` (stream indicator parameters).
+17. Candles and storage: `app/database/repository/schema.sql` (`candles`), `app/stream/repository/candles.go` (insert/prune closed, load last N, upsert/load open), `app/stream/repository/candles_test.go`, `app/stream/service/candles.go` (builder, tracked indicators, replay, Values), `app/stream/service/candles_test.go` (bucket alignment for all three intervals, close on first tick of a later bucket, late tick, gaps create nothing, replay equals continuous updates).
+18. Ingest integration and `EVAL:` end-to-end: `app/stream/service/ingest.go` (candles in the transaction, drop state on failure), `app/stream/service/indicators_e2e_test.go` through `Ingest` with `EVAL:A`: a `sma 1min time_period 3` rule is undefined for the first 3 minutes and its `crosses_above` fires on the exact closing tick; a rule created after 10 minutes of ticks is defined on its first tick; a batch failing in the transaction leaves no candle change; reopening the Store after a batch gives the same next alerts as an uninterrupted run; `price` still fires on every tick.
+19. Warm-up: `app/stream/worker/warmup.go`, `app/stream/worker/warmup_test.go` (httptest REST: one batched call for several symbols, forming bar dropped, join with an open candle without duplicate, undefined until warm, `EVAL:` never fetched), `app/stream/service/ingest.go` (`Warm`), `cmd/serve.go` (start the warm-up goroutine with the WebSocket worker).
