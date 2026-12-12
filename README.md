@@ -9,7 +9,7 @@ A Go service on Twelve Data. Users create rules on market conditions (price, ind
 
 ## Levels
 
-Levels 1, 2, 3 and the fundamentals section (level 6) are run by the public evals against the deployed URL (`python3 evals/run_evals.py --url https://alert-engine-e2e0.fly.dev`). The other levels have no public eval; their rows give what was measured and how.
+Levels 1, 2, 3 and the fundamentals section (level 6) are run by the public evals against the deployed URL (`python3 evals/run_evals.py --cases evals/public_cases.json --url https://alert-engine-e2e0.fly.dev`). The other levels have no public eval; their rows give what was measured and how.
 
 | Level | Status | Evidence |
 | --- | --- | --- |
@@ -53,8 +53,8 @@ golangci-lint run
 Public evals against a local or deployed instance (`--only` takes `validation`, `crud`, `daily`, `fundamentals`, `stream`):
 
 ```bash
-python3 evals/run_evals.py --url http://localhost:8080
-python3 evals/run_evals.py --url https://alert-engine-e2e0.fly.dev
+python3 evals/run_evals.py --cases evals/public_cases.json --url http://localhost:8080
+python3 evals/run_evals.py --cases evals/public_cases.json --url https://alert-engine-e2e0.fly.dev
 ```
 
 Deploy (from a checkout of the commit to ship; `fly.toml` sets the volume, `WEBSOCKET=on` and the restart policy `always`; the key is a Fly secret):
@@ -66,10 +66,10 @@ flyctl deploy --app alert-engine-e2e0 --ha=false
 Restart rehearsal (level 3). The image is distroless, so there is no shell and no `kill` binary inside it; `flyctl machine kill` sends SIGKILL to the machine's process from outside, and the machine restarts by policy (`[[restart]] policy = "always"`):
 
 ```bash
-python3 evals/run_evals.py --url https://alert-engine-e2e0.fly.dev --only stream --save-state state.json
+python3 evals/run_evals.py --cases evals/public_cases.json --url https://alert-engine-e2e0.fly.dev --only stream --save-state state.json
 flyctl machine list --app alert-engine-e2e0
 flyctl machine kill <machine id> --app alert-engine-e2e0
-python3 evals/run_evals.py --url https://alert-engine-e2e0.fly.dev --after-restart state.json
+python3 evals/run_evals.py --cases evals/public_cases.json --url https://alert-engine-e2e0.fly.dev --after-restart state.json
 ```
 
 ## How rules are found for a tick
