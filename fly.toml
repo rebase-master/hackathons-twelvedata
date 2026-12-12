@@ -6,6 +6,7 @@ primary_region = "fra"
 [env]
   DB_PATH = "/data/engine.db"
   PORT = "8080"
+  WEBSOCKET = "on"
 
 [mounts]
   source = "engine_data"

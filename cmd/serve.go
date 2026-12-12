@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,12 +28,14 @@ import (
 	streamcontroller "github.com/rebase-master/hackathons-twelvedata/app/stream/controller"
 	streamrepository "github.com/rebase-master/hackathons-twelvedata/app/stream/repository"
 	stream "github.com/rebase-master/hackathons-twelvedata/app/stream/service"
+	"github.com/rebase-master/hackathons-twelvedata/app/stream/worker"
 )
 
 const (
 	defaultDBPath   = "data/engine.db"
 	defaultPort     = "8080"
 	shutdownTimeout = 10 * time.Second
+	webSocketURL    = "wss://ws.twelvedata.com/v1/quotes/price"
 )
 
 func init() {
@@ -43,21 +46,41 @@ func init() {
 			logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			listener, err := net.Listen("tcp", ":"+envOr("PORT", defaultPort))
+			cfg, err := settingsFromEnv(os.Getenv)
 			if err != nil {
 				return err
 			}
-			return run(ctx, logger, listener, settings{
-				DBPath:    envOr("DB_PATH", defaultDBPath),
-				EvalToken: os.Getenv("EVAL_TOKEN"),
-			})
+			listener, err := net.Listen("tcp", ":"+cfg.Port)
+			if err != nil {
+				return err
+			}
+			return run(ctx, logger, listener, cfg)
 		},
 	})
 }
 
 type settings struct {
-	DBPath    string
-	EvalToken string
+	Port         string
+	DBPath       string
+	EvalToken    string
+	APIKey       string
+	WebSocket    bool
+	WebSocketURL string
+}
+
+func settingsFromEnv(get func(string) string) (settings, error) {
+	cfg := settings{
+		Port:         orDefault(get("PORT"), defaultPort),
+		DBPath:       orDefault(get("DB_PATH"), defaultDBPath),
+		EvalToken:    get("EVAL_TOKEN"),
+		APIKey:       get("TWELVEDATA_API_KEY"),
+		WebSocket:    get("WEBSOCKET") == "on",
+		WebSocketURL: webSocketURL,
+	}
+	if cfg.WebSocket && cfg.APIKey == "" {
+		return settings{}, errors.New("TWELVEDATA_API_KEY is required when WEBSOCKET=on")
+	}
+	return cfg, nil
 }
 
 func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg settings) error {
@@ -78,6 +101,20 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 	ingest, err := stream.New(ctx, store, rulesService, alerts.New(alertsRepo), streamrepository.NewState(store))
 	if err != nil {
 		return err
+	}
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() {
+		stopWorker()
+		workers.Wait()
+	}()
+	if cfg.WebSocket {
+		w := worker.New(worker.DefaultConfig(cfg.WebSocketURL, cfg.APIKey), ingest, rulesService, logger)
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			w.Run(workerCtx)
+		}()
 	}
 	gin.SetMode(gin.ReleaseMode)
 	srv := &http.Server{
@@ -108,8 +145,8 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 	return nil
 }
 
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
+func orDefault(value, fallback string) string {
+	if value != "" {
 		return value
 	}
 	return fallback
