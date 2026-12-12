@@ -42,17 +42,21 @@ func (l *Limiter) Acquire(ctx context.Context, urgent func() bool) error {
 	}
 }
 
-func (l *Limiter) Sync(creditsLeft int) {
+func (l *Limiter) Sync(sentAt time.Time, creditsLeft int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.roll()
+	if !l.current(sentAt) {
+		return
+	}
 	l.used = max(l.used, l.limit-creditsLeft)
 }
 
-func (l *Limiter) Exhaust() {
+func (l *Limiter) Exhaust(sentAt time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.roll()
+	if !l.current(sentAt) {
+		return
+	}
 	l.used = l.limit
 }
 
@@ -69,6 +73,11 @@ func (l *Limiter) take(urgent bool) (time.Duration, bool) {
 		return 0, true
 	}
 	return l.window.Add(time.Minute).Sub(l.now()), false
+}
+
+func (l *Limiter) current(sentAt time.Time) bool {
+	l.roll()
+	return sentAt.Truncate(time.Minute).Equal(l.window)
 }
 
 func (l *Limiter) roll() {

@@ -283,15 +283,16 @@ func (c *Client) send(ctx context.Context, endpoint string, query url.Values, ur
 		if err := c.cfg.Limiter.Acquire(ctx, urgent); err != nil {
 			return nil, err
 		}
+		sentAt := c.cfg.Now()
 		status, header, body, err := c.get(ctx, target)
 		if err != nil {
 			return nil, fmt.Errorf("request %s: %w", endpoint, err)
 		}
 		if left, err := strconv.Atoi(header.Get("Api-Credits-Left")); err == nil {
-			c.cfg.Limiter.Sync(left)
+			c.cfg.Limiter.Sync(sentAt, left)
 		}
 		if status == http.StatusTooManyRequests || rateLimitedRe.Match(body) {
-			c.cfg.Limiter.Exhaust()
+			c.cfg.Limiter.Exhaust(sentAt)
 			continue
 		}
 		if status >= http.StatusInternalServerError {

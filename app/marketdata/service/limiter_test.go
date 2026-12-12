@@ -68,14 +68,14 @@ func TestLimiterAllowsLimitPerMinuteThenWaitsForNextMinute(t *testing.T) {
 
 func TestLimiterSyncTakesTheServerCount(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
-	limiter.Sync(0)
+	limiter.Sync(clock.Now(), 0)
 	if err := limiter.Acquire(context.Background(), urgent); err != nil {
 		t.Fatal(err)
 	}
 	if len(clock.waits) != 1 {
 		t.Fatalf("a spent minute must make the caller wait: %v", clock.waits)
 	}
-	limiter.Sync(600)
+	limiter.Sync(clock.Now(), 600)
 	for i := 0; i < 10; i++ {
 		_ = limiter.Acquire(context.Background(), urgent)
 	}
@@ -86,7 +86,7 @@ func TestLimiterSyncTakesTheServerCount(t *testing.T) {
 
 func TestLimiterExhaustBlocksUntilNextMinute(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
-	limiter.Exhaust()
+	limiter.Exhaust(clock.Now())
 	if err := limiter.Acquire(context.Background(), urgent); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,8 @@ func TestLimiterAcquireHonoursContext(t *testing.T) {
 
 func TestLimiterIgnoresAServerCountHigherThanItsOwn(t *testing.T) {
 	limiter, clock := newTestLimiter(610)
-	limiter.Sync(100)
-	limiter.Sync(300)
+	limiter.Sync(clock.Now(), 100)
+	limiter.Sync(clock.Now(), 300)
 	for i := 0; i < 101; i++ {
 		if err := limiter.Acquire(context.Background(), urgent); err != nil {
 			t.Fatal(err)
@@ -126,7 +126,7 @@ func TestLimiterAdoptsALowerServerCount(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		_ = limiter.Acquire(context.Background(), urgent)
 	}
-	limiter.Sync(20)
+	limiter.Sync(clock.Now(), 20)
 	for i := 0; i < 21; i++ {
 		_ = limiter.Acquire(context.Background(), urgent)
 	}
@@ -181,5 +181,19 @@ func TestBackgroundWaiterIsPromotedWithinASecond(t *testing.T) {
 	}
 	if len(clock.waits) != 1 || clock.waits[0] > time.Second {
 		t.Fatalf("a promoted waiter must not sleep until the next minute: %v", clock.waits)
+	}
+}
+
+func TestLimiterIgnoresAResponseToARequestSentInAnEarlierMinute(t *testing.T) {
+	limiter, clock := newTestLimiter(610)
+	sent := clock.Now()
+	clock.set(sent.Add(time.Minute))
+	limiter.Sync(sent, 0)
+	limiter.Exhaust(sent)
+	if err := limiter.Acquire(context.Background(), urgent); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 0 {
+		t.Fatalf("a late answer about the last minute must not spend this one: %v", clock.waits)
 	}
 }
