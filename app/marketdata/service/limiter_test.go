@@ -23,6 +23,12 @@ func (f *fakeClock) Now() time.Time {
 	return f.now
 }
 
+func (f *fakeClock) set(now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = now
+}
+
 func (f *fakeClock) Wait(_ context.Context, d time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
