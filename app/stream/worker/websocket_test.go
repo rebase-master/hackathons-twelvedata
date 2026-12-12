@@ -309,3 +309,11 @@ func TestFailedSymbolIsLoggedAndRetriedOnNextChange(t *testing.T) {
 		t.Fatalf("frame %q", got)
 	}
 }
+
+func TestLogsEachSubscriptionChange(t *testing.T) {
+	h := start(t, time.Hour, noon)
+	h.server.frame(t)
+	h.eventually("subscription logged", func() bool {
+		return strings.Contains(h.logs.String(), "websocket subscribed") && strings.Contains(h.logs.String(), "BTC/USD")
+	})
+}

@@ -252,6 +252,7 @@ func (s *session) sync(ctx context.Context) error {
 			if err := s.send(ctx, frame); err != nil {
 				return err
 			}
+			s.worker.logger.Info("websocket "+action.name+"d", "symbols", chunk)
 		}
 	}
 	return nil
