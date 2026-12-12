@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS firing_state (
     last_true INTEGER NOT NULL,
     prev      TEXT NOT NULL,
     last_at   TEXT NOT NULL,
+    fired     INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (rule_id, symbol)
 ) WITHOUT ROWID;
 
@@ -26,7 +27,8 @@ CREATE TABLE IF NOT EXISTS alerts (
     triggered_at TEXT NOT NULL,
     detected_at  TEXT NOT NULL,
     vals         TEXT NOT NULL,
-    UNIQUE (rule_id, symbol, triggered_at)
+    firing       INTEGER NOT NULL,
+    UNIQUE (rule_id, symbol, firing)
 );
 CREATE INDEX IF NOT EXISTS alerts_by_user ON alerts (user_id, detected_at, alert_id);
 

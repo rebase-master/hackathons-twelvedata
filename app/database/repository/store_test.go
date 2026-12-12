@@ -88,3 +88,20 @@ func TestReopenKeepsData(t *testing.T) {
 		t.Fatalf("ts = %q, err %v", ts, err)
 	}
 }
+
+func TestAlertUniqueKeyIsFiringCounter(t *testing.T) {
+	store, _ := openTemp(t)
+	insert := func(firing int) error {
+		_, err := store.Write.Exec(`INSERT INTO alerts (rule_id, user_id, symbol, triggered_at, detected_at, vals, firing) VALUES ('r', 'u', 'A', 't', 'd', '{}', ?)`, firing)
+		return err
+	}
+	if err := insert(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(2); err != nil {
+		t.Fatalf("same triggered_at with a new firing must be accepted: %v", err)
+	}
+	if err := insert(2); err == nil {
+		t.Fatal("repeating a firing number must be rejected")
+	}
+}
