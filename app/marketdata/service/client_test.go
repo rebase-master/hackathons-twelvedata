@@ -476,3 +476,71 @@ func TestInteractiveCallPromotesTheBackgroundCallItJoins(t *testing.T) {
 		t.Fatalf("sleeps %d calls %d: the promoted call must use the reserve without waiting for the next minute", sleeps.Load(), up.calls.Load())
 	}
 }
+
+func TestSeriesFetchedLateInTheDayExpiresAtMidnightNotAfter24Hours(t *testing.T) {
+	up := newUpstream(t, echoSeries)
+	clock := newClock()
+	clock.now = time.Date(2026, 12, 12, 23, 0, 0, 0, time.UTC)
+	client := up.client(clock)
+	fetch := func() {
+		if _, err := client.Series(context.Background(), "time_series", "AAPL", dailyParams); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch()
+	clock.now = time.Date(2026, 12, 12, 23, 59, 59, 0, time.UTC)
+	fetch()
+	if up.calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1 before the daily close", up.calls.Load())
+	}
+	clock.now = time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	fetch()
+	if up.calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2 at the next daily close, not 24 hours after the first fetch", up.calls.Load())
+	}
+}
+
+func TestFailedSymbolInsideABatchIsNotAskedAgain(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, q url.Values) {
+		fmt.Fprintf(w, `{"AAPL":%s,"NOPE":{"code":404,"message":"symbol not found","status":"error"}}`, seriesBody("AAPL", row("2026-12-11", "10")))
+	})
+	client := up.client(newClock())
+	var wg sync.WaitGroup
+	for _, symbol := range []string{"AAPL", "NOPE"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = client.Series(context.Background(), "time_series", symbol, dailyParams)
+		}()
+	}
+	wg.Wait()
+	for i := 0; i < 5; i++ {
+		if _, err := client.Series(context.Background(), "time_series", "NOPE", dailyParams); !errors.Is(err, ErrNoData) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if up.calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1: the failed symbol is cached until the daily close", up.calls.Load())
+	}
+}
+
+func TestExpiredEntriesAreSweptSoMemoryDoesNotGrowWithDays(t *testing.T) {
+	up := newUpstream(t, echoSeries)
+	clock := newClock()
+	client := up.client(clock)
+	for day := 0; day < 5; day++ {
+		for i := 0; i < 20; i++ {
+			if _, err := client.Series(context.Background(), "time_series", fmt.Sprintf("S%d", i), dailyParams); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clock.mu.Lock()
+		clock.now = clock.now.Add(24 * time.Hour)
+		clock.mu.Unlock()
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.cache) > 40 {
+		t.Fatalf("cache holds %d entries after 5 days of 20 symbols", len(client.cache))
+	}
+}

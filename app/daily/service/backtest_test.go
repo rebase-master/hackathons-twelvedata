@@ -502,3 +502,15 @@ func TestBacktestFieldValuesAreReported(t *testing.T) {
 		t.Fatalf("%+v %v", alerts, err)
 	}
 }
+
+func TestWeekendBacktestEndsOnFridayForStocks(t *testing.T) {
+	data := map[string][]fixtureRow{"A": {
+		{Date: "2026-12-10", Close: 1}, {Date: "2026-12-11", Close: 99},
+	}}
+	svc, _ := newService(t, data)
+	rule := mustRule(t, []string{"A"}, `{"left":{"price":{}},"op":"gt","right":{"value":50}}`)
+	alerts, err := svc.Backtest(context.Background(), rule, 30)
+	if err != nil || !same(hits(alerts), []string{"A@2026-12-11"}) {
+		t.Fatalf("on Saturday the last closed candle is Friday's: %v %v", hits(alerts), err)
+	}
+}
