@@ -1,0 +1,75 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+type Limiter struct {
+	limit  int
+	now    func() time.Time
+	wait   func(ctx context.Context, d time.Duration) error
+	mu     sync.Mutex
+	window time.Time
+	used   int
+}
+
+func NewLimiter(limit int, now func() time.Time) *Limiter {
+	return &Limiter{limit: limit, now: now, wait: sleep}
+}
+
+func (l *Limiter) Acquire(ctx context.Context) error {
+	for {
+		delay, ok := l.take()
+		if ok {
+			return nil
+		}
+		if err := l.wait(ctx, delay); err != nil {
+			return err
+		}
+	}
+}
+
+func (l *Limiter) Sync(creditsLeft int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	l.used = max(0, l.limit-creditsLeft)
+}
+
+func (l *Limiter) Exhaust() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	l.used = l.limit
+}
+
+func (l *Limiter) take() (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	if l.used < l.limit {
+		l.used++
+		return 0, true
+	}
+	return l.window.Add(time.Minute).Sub(l.now()), false
+}
+
+func (l *Limiter) roll() {
+	if window := l.now().Truncate(time.Minute); !window.Equal(l.window) {
+		l.window = window
+		l.used = 0
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

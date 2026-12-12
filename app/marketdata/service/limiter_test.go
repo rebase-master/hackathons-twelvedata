@@ -1,0 +1,102 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeClock struct {
+	mu    sync.Mutex
+	now   time.Time
+	waits []time.Duration
+}
+
+func newClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 12, 12, 10, 0, 20, 0, time.UTC)}
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fakeClock) Wait(_ context.Context, d time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.waits = append(f.waits, d)
+	f.now = f.now.Add(d)
+	return nil
+}
+
+func newTestLimiter(limit int) (*Limiter, *fakeClock) {
+	clock := newClock()
+	limiter := NewLimiter(limit, clock.Now)
+	limiter.wait = clock.Wait
+	return limiter, clock
+}
+
+func TestLimiterAllowsLimitPerMinuteThenWaitsForNextMinute(t *testing.T) {
+	limiter, clock := newTestLimiter(3)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if err := limiter.Acquire(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(clock.waits) != 0 {
+		t.Fatalf("waited before the limit: %v", clock.waits)
+	}
+	if err := limiter.Acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 1 || clock.waits[0] != 40*time.Second {
+		t.Fatalf("waits = %v, want one wait until the next minute", clock.waits)
+	}
+	if got := clock.Now(); !got.Equal(time.Date(2026, 12, 12, 10, 1, 0, 0, time.UTC)) {
+		t.Fatalf("now = %v", got)
+	}
+}
+
+func TestLimiterSyncTakesTheServerCount(t *testing.T) {
+	limiter, clock := newTestLimiter(610)
+	limiter.Sync(0)
+	if err := limiter.Acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 1 {
+		t.Fatalf("a spent minute must make the caller wait: %v", clock.waits)
+	}
+	limiter.Sync(600)
+	for i := 0; i < 10; i++ {
+		_ = limiter.Acquire(context.Background())
+	}
+	if len(clock.waits) != 1 {
+		t.Fatalf("10 credits were left: %v", clock.waits)
+	}
+}
+
+func TestLimiterExhaustBlocksUntilNextMinute(t *testing.T) {
+	limiter, clock := newTestLimiter(610)
+	limiter.Exhaust()
+	if err := limiter.Acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(clock.waits) != 1 || clock.waits[0] != 40*time.Second {
+		t.Fatalf("waits = %v", clock.waits)
+	}
+}
+
+func TestLimiterAcquireHonoursContext(t *testing.T) {
+	limiter := NewLimiter(1, time.Now)
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := limiter.Acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := limiter.Acquire(ctx); err == nil {
+		t.Fatal("a cancelled context must stop the wait")
+	}
+}
