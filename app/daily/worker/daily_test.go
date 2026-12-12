@@ -84,12 +84,16 @@ func (h *harness) start() *instance {
 		h.t.Fatal(err)
 	}
 	h.t.Cleanup(func() { _ = store.Close() })
+	return h.startWith(store, marketdata.New(marketdata.Config{BaseURL: h.server.URL, APIKey: "k", BatchWindow: 5 * time.Millisecond}))
+}
+
+func (h *harness) startWith(store *database.Store, client *marketdata.Client) *instance {
+	h.t.Helper()
 	ruleService, err := rules.New(context.Background(), rulesrepository.NewRules(store))
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	repo := alertsrepository.NewAlerts(store)
-	client := marketdata.New(marketdata.Config{BaseURL: h.server.URL, APIKey: "k", BatchWindow: 5 * time.Millisecond})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	w := New(store, ruleService, daily.New(client), alerts.New(repo), repo, logger)
 	return &instance{store: store, rules: ruleService, alerts: repo, worker: w}

@@ -16,7 +16,7 @@ import (
 const (
 	sweepEvery  = 10 * time.Minute
 	maxCatchUp  = 5
-	maxParallel = 256
+	maxParallel = 16384
 	dateLayout  = "2006-01-02"
 )
 
