@@ -212,3 +212,22 @@ func TestStreamIndicatorError(t *testing.T) {
 		t.Fatalf("unexpected %v", err)
 	}
 }
+
+func TestIndicatorOutput(t *testing.T) {
+	tests := []struct {
+		params map[string]string
+		want   string
+	}{
+		{map[string]string{"name": "rsi"}, "rsi"},
+		{map[string]string{"name": "macd"}, "macd"},
+		{map[string]string{"name": "macd", "output": "macd_hist"}, "macd_hist"},
+		{map[string]string{"name": "bbands"}, "upper_band"},
+		{map[string]string{"name": "bbands", "output": "lower_band"}, "lower_band"},
+		{map[string]string{"name": "ema", "output": "custom"}, "custom"},
+	}
+	for _, tt := range tests {
+		if got := IndicatorOutput(tt.params); got != tt.want {
+			t.Errorf("%v: got %q, want %q", tt.params, got, tt.want)
+		}
+	}
+}

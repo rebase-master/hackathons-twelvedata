@@ -89,6 +89,16 @@ var indicatorOutputs = map[string][]string{
 	"bbands": {"upper_band", "middle_band", "lower_band"},
 }
 
+func IndicatorOutput(params map[string]string) string {
+	if output := params["output"]; output != "" {
+		return output
+	}
+	if outputs, ok := indicatorOutputs[params["name"]]; ok {
+		return outputs[0]
+	}
+	return params["name"]
+}
+
 const allowedIntervals = "1min, 5min, 1h (stream), 1day (daily)"
 
 var (

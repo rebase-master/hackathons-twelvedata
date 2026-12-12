@@ -154,3 +154,20 @@ func TestCreatedAtHasMillisecondPrecision(t *testing.T) {
 		t.Fatalf("created %v listed %v", rule.CreatedAt, listed[0].CreatedAt)
 	}
 }
+
+func TestGetIsScopedToUser(t *testing.T) {
+	svc, _ := newService(t, tempPath(t))
+	rule, err := svc.Create(context.Background(), "u1", []byte(body(`["A"]`, cmp)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.Get("u1", rule.RuleID); err != nil || got.RuleID != rule.RuleID {
+		t.Fatalf("owner get: %+v %v", got, err)
+	}
+	if _, err := svc.Get("u2", rule.RuleID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other user: %v", err)
+	}
+	if _, err := svc.Get("u1", "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing rule: %v", err)
+	}
+}

@@ -99,6 +99,16 @@ func (s *Service) Delete(ctx context.Context, userID, ruleID string) error {
 	return nil
 }
 
+func (s *Service) Get(userID, ruleID string) (Rule, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rule, ok := s.byID[ruleID]
+	if !ok || rule.UserID != userID {
+		return Rule{}, ErrNotFound
+	}
+	return rule, nil
+}
+
 func (s *Service) Rules(symbol string) []Rule {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
