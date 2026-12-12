@@ -1,0 +1,52 @@
+package controller
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/rebase-master/hackathons-twelvedata/app/server/response"
+)
+
+func New(logger *slog.Logger, registrars ...func(gin.IRouter)) *gin.Engine {
+	engine := gin.New()
+	engine.Use(recoverPanics(logger), logRequests(logger))
+	engine.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	for _, register := range registrars {
+		register(engine)
+	}
+	engine.NoRoute(func(c *gin.Context) {
+		response.Error(c, http.StatusNotFound,
+			fmt.Sprintf("route: no route %s %s; see /openapi.json", c.Request.Method, c.Request.URL.Path))
+	})
+	return engine
+}
+
+func recoverPanics(logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logger.Error("panic", "method", c.Request.Method, "path", c.Request.URL.Path, "panic", recovered)
+				response.Internal(c)
+			}
+		}()
+		c.Next()
+	}
+}
+
+func logRequests(logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		logger.Info("request",
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+			"status", c.Writer.Status(),
+			"duration", time.Since(start))
+	}
+}
