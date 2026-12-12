@@ -55,7 +55,10 @@ func TestParseRuleInvalid(t *testing.T) {
 		{"interval missing", body(`["A"]`, ind(`{"name": "rsi"}`)), `condition.left.indicator.interval: missing; allowed: 1min, 5min, 1h (stream), 1day (daily)`},
 		{"param object", body(`["A"]`, ind(`{"name": "rsi", "interval": "1day", "time_period": {}}`)), `condition.left.indicator.time_period: received {}; indicator parameters are numbers, strings or booleans`},
 		{"param key bad", body(`["A"]`, ind(`{"name": "rsi", "interval": "1day", "Time-Period": 1}`)), `condition.left.indicator.Time-Period: received 1; indicator parameters are numbers, strings or booleans`},
-		{"param reserved", body(`["A"]`, ind(`{"name": "rsi", "interval": "1day", "symbol": "X"}`)), `condition.left.indicator.symbol: reserved; the engine sets symbol, apikey, outputsize and format`},
+		{"output unknown", body(`["A"]`, ind(`{"name": "macd", "interval": "1day", "output": "signal"}`)), `condition.left.indicator.output: unknown output "signal" for macd; allowed: macd, macd_signal, macd_hist (default macd)`},
+		{"output unknown bbands", body(`["A"]`, ind(`{"name": "bbands", "interval": "1day", "output": "x"}`)), `condition.left.indicator.output: unknown output "x" for bbands; allowed: upper_band, middle_band, lower_band (default upper_band)`},
+		{"param reserved timezone", body(`["A"]`, ind(`{"name": "rsi", "interval": "1day", "timezone": "UTC"}`)), `condition.left.indicator.timezone: reserved; the engine sets symbol, apikey, outputsize, timezone and format`},
+		{"param reserved", body(`["A"]`, ind(`{"name": "rsi", "interval": "1day", "symbol": "X"}`)), `condition.left.indicator.symbol: reserved; the engine sets symbol, apikey, outputsize, timezone and format`},
 		{"field not string", body(`["A"]`, `{"left": {"field": 4}, "op": "gt", "right": {"value": 1}}`), `condition.left.field: received 4; send "<endpoint>.<path>", e.g. "earnings.earnings.0.surprise_prc" or "statistics.valuations_metrics.trailing_pe"`},
 		{"field one segment", body(`["A"]`, field("x")), `condition.left.field: received "x" (string); send "<endpoint>.<path>", e.g. "earnings.earnings.0.surprise_prc" or "statistics.valuations_metrics.trailing_pe"`},
 		{"field empty segment", body(`["A"]`, field("earnings..x")), `condition.left.field: received "earnings..x" (string); send "<endpoint>.<path>", e.g. "earnings.earnings.0.surprise_prc" or "statistics.valuations_metrics.trailing_pe"`},
@@ -154,6 +157,8 @@ func TestOperandKeys(t *testing.T) {
 		{"field", `{"field": "earnings.earnings.0.surprise_prc"}`, "field:earnings.earnings.0.surprise_prc"},
 		{"indicator with period", `{"indicator": {"name": "rsi", "interval": "1day", "time_period": 14}}`, "indicator:rsi/1day?time_period=14"},
 		{"parameters sorted", `{"indicator": {"name": "macd", "interval": "5min", "slow_period": 26.5, "fast_period": 12, "series_type": "close", "flag": true}}`, "indicator:macd/5min?fast_period=12&flag=true&series_type=close&slow_period=26.5"},
+		{"multi output", `{"indicator": {"name": "macd", "interval": "1day", "output": "macd_hist"}}`, "indicator:macd/1day?output=macd_hist"},
+		{"single output free", `{"indicator": {"name": "rsi", "interval": "1day", "output": "anything"}}`, "indicator:rsi/1day?output=anything"},
 		{"no parameters", `{"indicator": {"name": "obv", "interval": "1h"}}`, "indicator:obv/1h"},
 	}
 	for _, tt := range tests {

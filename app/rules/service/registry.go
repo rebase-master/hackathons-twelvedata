@@ -84,12 +84,17 @@ var intervals = []struct {
 	{"1day", ModeDaily},
 }
 
+var indicatorOutputs = map[string][]string{
+	"macd":   {"macd", "macd_signal", "macd_hist"},
+	"bbands": {"upper_band", "middle_band", "lower_band"},
+}
+
 const allowedIntervals = "1min, 5min, 1h (stream), 1day (daily)"
 
 var (
 	indicatorNameRe = regexp.MustCompile(`^[a-z0-9_]+$`)
 	identifierRe    = regexp.MustCompile(`^[a-z_]+$`)
-	reservedParams  = []string{"symbol", "apikey", "outputsize", "format"}
+	reservedParams  = []string{"symbol", "apikey", "outputsize", "timezone", "format"}
 )
 
 func operandKindNames() string {
@@ -203,6 +208,9 @@ func parseParams(path string, fields map[string]json.RawMessage, params map[stri
 		if !ok || !identifierRe.MatchString(k) {
 			return nil, invalid("%s.%s: received %s; indicator parameters are numbers, strings or booleans", path, k, received(fields[k]))
 		}
+		if err := checkOutput(path, params["name"], k, value); err != nil {
+			return nil, err
+		}
 		params[k] = value
 		pairs = append(pairs, k+"="+value)
 	}
@@ -223,4 +231,17 @@ func paramValue(raw json.RawMessage) (string, bool) {
 		return strconv.FormatFloat(f, 'f', -1, 64), true
 	}
 	return "", false
+}
+
+func checkOutput(path, indicator, key, value string) error {
+	outputs, multi := indicatorOutputs[indicator]
+	if key != "output" || !multi {
+		return nil
+	}
+	for _, o := range outputs {
+		if o == value {
+			return nil
+		}
+	}
+	return invalid("%s.output: unknown output %q for %s; allowed: %s (default %s)", path, value, indicator, strings.Join(outputs, ", "), outputs[0])
 }
