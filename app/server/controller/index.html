@@ -157,6 +157,22 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
 .form-error strong { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 2px; color: var(--down); }
 .form-error code { font-size: 13px; white-space: pre-wrap; }
 .form-ok { color: var(--up); font-size: 13px; }
+.problem-title { margin: 0; font-weight: 600; }
+.problem-tips { margin: 8px 0 0; padding-left: 20px; }
+.problem-tips li + li { margin-top: 4px; }
+.problem-raw { margin-top: 10px; font-size: 12px; }
+.problem-raw summary { cursor: pointer; opacity: .8; }
+.problem-raw code { display: block; margin-top: 6px; opacity: .85; }
+.compat { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--warn-tint); color: #FFD08A; }
+.compat[hidden] { display: none; }
+.compat .problem-title { color: var(--warn); }
+details.guide { margin-top: 12px; }
+details.guide summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
+.guide-card { background: var(--bg); border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px; }
+.guide-card h3 { margin: 0 0 6px; font-size: 13px; }
+.guide-card p { margin: 4px 0 0; color: var(--muted); }
+.guide-card p strong { color: var(--text); font-weight: 500; }
 
 .rule { border-radius: var(--radius-sm); padding: 16px; background: var(--bg); }
 .rule + .rule { margin-top: 12px; }
@@ -244,6 +260,11 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
           <span class="badge stream" id="mode-badge"></span>
           <span class="hint" id="mode-hint" style="margin:0"></span>
         </div>
+        <div class="compat" id="compat" role="status" hidden></div>
+        <details class="guide">
+          <summary>Which data can I combine?</summary>
+          <div class="guide-grid" id="guide"></div>
+        </details>
         <p class="summary" id="summary"></p>
         <details class="json">
           <summary>Exact JSON that will be sent</summary>
@@ -659,15 +680,184 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     payload.condition = condition;
     const usesDaily = conditionUsesDaily(condition);
     const usesStream = conditionUsesStreamIndicator(condition);
-    if (usesDaily && usesStream) errors.push("Daily and stream intervals cannot be mixed in one rule.");
     const mode = usesDaily && usesStream ? "mixed" : usesDaily ? "daily" : "stream";
     return { payload, errors, mode };
+  }
+
+  const PARAM_LABELS = {
+    time_period: "Period", fast_period: "Fast period", slow_period: "Slow period",
+    signal_period: "Signal period", sd: "Standard deviation"
+  };
+  const STREAM_LIST = "SMA, EMA, RSI, MACD, Bollinger Bands and ROC";
+  const SYMBOL_EXAMPLES = "AAPL, EUR/USD or BTC/USD";
+
+  function problem(title, tips, raw, rawOpen) {
+    return { title, tips: tips || [], raw: raw || null, rawOpen: !!rawOpen };
+  }
+
+  function pathWords(path) {
+    const numbers = [...path.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]) + 1);
+    const side = /\.(left|right)$/.exec(path);
+    const words = numbers.length ? "condition " + numbers.join(".") : "the condition";
+    return side ? "the " + side[1] + " side of " + words : words;
+  }
+
+  function mixedProblem(dailyLabel, dailyWhere, streamLabel, streamWhere, raw) {
+    return problem("This rule mixes daily data with live stream data", [
+      "Right now " + dailyLabel + " (" + dailyWhere + ") is daily data, while " + streamLabel + " (" + streamWhere + ") is stream data.",
+      "Daily data means 1day indicators and fundamental fields. It is checked once per closed daily candle.",
+      "Stream data means 1min, 5min or 1h indicators. It is checked on every tick.",
+      "Fix it by making every indicator use the same family: switch them all to 1day, or remove the 1day indicators and fundamental fields."
+    ], raw);
+  }
+
+  function evalDailyProblem(symbol, label, where, raw) {
+    return problem(symbol + " can't be used with daily data", [
+      "EVAL: symbols only receive the ticks you send to /eval/ticks, so they have no daily candles or fundamentals.",
+      "To use " + label + " (" + where + "), replace " + symbol + " with a market symbol such as " + SYMBOL_EXAMPLES + ".",
+      "To keep " + symbol + ", use only price, numbers and 1min, 5min or 1h indicators (" + STREAM_LIST + ")."
+    ], raw);
+  }
+
+  const ERROR_TRANSLATIONS = [
+    [/^symbols\[\d+\]: "(.*?)" receives only \/eval\/ticks ticks, but (\S+) \((.*)\) needs daily data/,
+      (m, raw) => evalDailyProblem(m[1], m[3], pathWords(m[2]), raw)],
+    [/^condition: mixes daily operands \((\S+?): (.*?)\) with stream operands \((\S+?): (.*?)\);/,
+      (m, raw) => mixedProblem(m[2], pathWords(m[1]), m[4], pathWords(m[3]), raw)],
+    [/^(\S+): (.*?) is a stream interval; backtest evaluates daily candles only/,
+      (m, raw) => problem("This rule can't be backtested", [
+        m[2] + " (" + pathWords(m[1]) + ") runs on live ticks, and backtests replay daily candles only.",
+        "To backtest it, switch that indicator's interval to 1day.",
+        "Otherwise keep it as a live rule and watch the alert feed."
+      ], raw)],
+    [/\.name: "(.*?)" is not available on stream intervals; stream indicators: (.*?)(?: \(|$)/,
+      (m, raw) => problem(m[1].toUpperCase() + " is only available as a daily indicator", [
+        "Live (1min, 5min, 1h) rules support: " + m[2] + ".",
+        "Pick one of those, or switch this indicator's interval to 1day (the rule then becomes a daily rule)."
+      ], raw)],
+    [/\.(\w+): not a parameter of (\w+) on stream intervals; allowed: (.*)$/,
+      (m, raw) => problem(m[2].toUpperCase() + " has no \"" + m[1] + "\" setting on live intervals", [
+        "Settings available on live intervals: " + m[3] + ".",
+        "Remove the extra setting, or switch the interval to 1day where more settings are accepted."
+      ], raw)],
+    [/\.(\w+): received (.*?); send an integer from (\d+) to (\d+)/,
+      (m, raw) => problem((PARAM_LABELS[m[1]] || m[1]) + " must be a whole number from " + m[3] + " to " + m[4], [
+        "You entered " + m[2] + ". Change it to a value in that range."
+      ], raw)],
+    [/received (\S+) with slow_period (\S+); fast_period must be less than slow_period/,
+      (m, raw) => problem("MACD fast period must be smaller than the slow period", [
+        "You entered fast " + m[1] + " and slow " + m[2] + ". Typical values are fast 12 and slow 26."
+      ], raw)],
+    [/\.sd: received (.*?); send a number greater than 0 and at most 10/,
+      (m, raw) => problem("Standard deviation must be above 0 and at most 10", [
+        "You entered " + m[1] + ". The usual Bollinger Bands value is 2."
+      ], raw)],
+    [/\.interval: (.*?); allowed: (.*)$/,
+      (m, raw) => problem("That interval isn't supported", [
+        "Use 1min, 5min or 1h for live rules, or 1day for daily rules."
+      ], raw)],
+    [/^symbols: received (\d+) symbols; send at most (\d+)/,
+      (m, raw) => problem("Too many symbols (" + m[1] + ")", ["A rule can watch up to " + m[2] + " symbols. Remove some, or split it into two rules."], raw)],
+    [/^symbols: /,
+      (m, raw) => problem("Add at least one symbol", [
+        "Type a symbol in the Symbols box and press Enter, or click one of the suggestions (" + SYMBOL_EXAMPLES + ")."
+      ], raw)],
+    [/^name: received (\d+) characters/,
+      (m, raw) => problem("The rule name is too long (" + m[1] + " characters)", ["Keep it to 200 characters or fewer."], raw)],
+    [/more than (\d+) levels of nesting/,
+      (m, raw) => problem("Too many nested groups", ["Groups can be nested up to " + m[1] + " levels. Flatten some of them."], raw)],
+    [/more than (\d+) comparisons/,
+      (m, raw) => problem("Too many conditions in one rule", ["A rule can hold up to " + m[1] + " conditions. Split it into several rules."], raw)],
+    [/send a non-empty array of conditions/,
+      (m, raw) => problem("A group has no conditions", ["Add a condition to every group, or remove the empty group."], raw)],
+    [/\.field: received/,
+      (m, raw) => problem("The fundamental field path isn't valid", [
+        "Use the form endpoint.path, for example statistics.valuations_metrics.trailing_pe or earnings.earnings.0.surprise_prc.",
+        "A number in the path picks an item from a list, and 0 is the latest report."
+      ], raw)],
+    [/\.value: received/,
+      (m, raw) => problem("A number is missing", ["Type a number such as 1.085 in the number box."], raw)],
+    [/^user_id: received (\d+) characters; send 1 to (\d+)/,
+      (m, raw) => problem("The trader ID has a bad length", ["Use between 1 and " + m[2] + " characters."], raw)],
+    [/^rule_id: no rule/,
+      (m, raw) => problem("This rule no longer exists", ["It may have been deleted already. Press Refresh now to update the list."], raw)],
+    [/rate limited by the data provider/,
+      (m, raw) => problem("The market-data provider is busy", ["Daily data is rate-limited right now. Wait about a minute and try again."], raw)],
+    [/^body: larger than/,
+      (m, raw) => problem("This rule is too large to send", ["Remove some symbols or conditions and try again."], raw)]
+  ];
+
+  function translateError(raw) {
+    const text = String(raw);
+    for (const [pattern, build] of ERROR_TRANSLATIONS) {
+      const match = pattern.exec(text);
+      if (match) return build(match, text);
+    }
+    return problem("The engine could not accept this request", [
+      "The exact reason from the engine is shown below. Adjust the rule to match it and try again."
+    ], text, true);
+  }
+
+  function leafOperands(cond, out, counter) {
+    const group = cond.all || cond.any;
+    if (group) {
+      group.forEach((child) => leafOperands(child, out, counter));
+      return out;
+    }
+    counter.n++;
+    out.push({ n: counter.n, side: "left", operand: cond.left }, { n: counter.n, side: "right", operand: cond.right });
+    return out;
+  }
+
+  const isDailyOperand = (o) => !!o.field || (!!o.indicator && o.indicator.interval === "1day");
+  const isStreamOperand = (o) => !!o.indicator && STREAM_INTERVALS.includes(o.indicator.interval);
+  const whereText = (e) => "the " + e.side + " side of condition " + e.n;
+
+  function compatibilityProblem(payload, mode) {
+    const operands = leafOperands(payload.condition, [], { n: 0 });
+    const daily = operands.find((e) => isDailyOperand(e.operand));
+    const stream = operands.find((e) => isStreamOperand(e.operand));
+    if (mode === "mixed") {
+      return mixedProblem(describeOperand(daily.operand), whereText(daily), describeOperand(stream.operand), whereText(stream));
+    }
+    const evalSymbol = payload.symbols.find((sym) => sym.startsWith("EVAL:"));
+    if (mode === "daily" && evalSymbol) {
+      return evalDailyProblem(evalSymbol, describeOperand(daily.operand), whereText(daily));
+    }
+    return null;
+  }
+
+  function renderProblem(p) {
+    return h("div", { class: "problem" },
+      h("p", { class: "problem-title", text: p.title }),
+      p.tips.length ? h("ul", { class: "problem-tips" }, p.tips.map((tip) => h("li", { text: tip }))) : null,
+      p.raw ? h("details", { class: "problem-raw", open: p.rawOpen },
+        h("summary", { text: "Exact message from the engine" }), h("code", { text: p.raw })) : null);
+  }
+
+  function renderGuide() {
+    const card = (title, rows) => h("div", { class: "guide-card" }, h("h3", { text: title }),
+      rows.map(([k, v]) => h("p", null, h("strong", { text: k + ": " }), v)));
+    els.guide.replaceChildren(
+      card("Stream rule", [
+        ["Checked", "on every tick"],
+        ["Can use", "price, numbers and 1min, 5min or 1h indicators (" + STREAM_LIST + ")"],
+        ["Symbols", "any, including EVAL: test symbols"]
+      ]),
+      card("Daily rule", [
+        ["Checked", "on closed daily candles"],
+        ["Can use", "price (latest close), numbers, any 1day indicator and fundamental fields"],
+        ["Symbols", "market symbols such as " + SYMBOL_EXAMPLES + ", not EVAL: symbols"]
+      ]),
+      card("Never together", [
+        ["Mixing", "1day indicators or fundamental fields cannot share a rule with 1min, 5min or 1h indicators"]
+      ]));
   }
 
   const els = {};
   for (const id of ["user-id", "health-dot", "health-text", "updated", "refresh-now", "banner", "announcer",
     "templates", "rule-form", "rule-name", "chips", "symbol-input", "symbol-list", "suggest", "builder",
-    "mode-badge", "mode-hint", "summary", "json-view", "create-btn", "reset-btn", "form-ok", "form-error",
+    "mode-badge", "mode-hint", "compat", "guide", "summary", "json-view", "create-btn", "reset-btn", "form-ok", "form-error",
     "rules", "rules-count", "unseen-count", "mark-seen", "filter-rule", "filter-symbol", "feed", "chips-box"]) {
     els[id] = document.getElementById(id);
   }
@@ -837,12 +1027,16 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     els.summary.replaceChildren("Alert me on " + where + " when ", ...describeNodes(payload.condition, false), ".");
     els["json-view"].textContent = JSON.stringify(payload, null, 2);
     els["form-ok"].textContent = "";
+    const clash = compatibilityProblem(payload, mode);
+    els.compat.hidden = !clash;
+    els.compat.replaceChildren(...(clash ? [renderProblem(clash)] : []));
   }
 
   function showFormError(message) {
     const box = els["form-error"];
     if (!message) { box.hidden = true; box.replaceChildren(); return; }
-    box.replaceChildren(h("strong", { text: "The engine says" }), h("code", { text: message }));
+    const details = typeof message === "string" ? problem(message) : message;
+    box.replaceChildren(h("strong", { text: "Can't create this rule yet" }), renderProblem(details));
     box.hidden = false;
   }
 
@@ -871,8 +1065,13 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     renderSymbols();
     showFormError("");
     if (!state.user) { showFormError("Enter a trader ID in the header first."); return; }
-    const { payload, errors } = buildPayload();
-    if (errors.length) { showFormError(errors.join("\n")); return; }
+    const { payload, errors, mode } = buildPayload();
+    if (errors.length) {
+      showFormError(problem(errors.length === 1 ? errors[0] : "A few things need your attention", errors.length === 1 ? [] : errors));
+      return;
+    }
+    const clash = compatibilityProblem(payload, mode);
+    if (clash) { showFormError(problem(clash.title, ["The yellow note above explains how to fix it."])); return; }
     state.creating = true;
     els["create-btn"].disabled = true;
     const generation = state.generation;
@@ -887,7 +1086,7 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
         await refreshAll(true);
         els["rules"].scrollIntoView({ block: "nearest", behavior: "smooth" });
       } else {
-        showFormError(failure(res));
+        showFormError(translateError(failure(res)));
       }
     } catch (e) {
       showFormError("Could not reach the engine. Check your connection and try again.");
@@ -923,9 +1122,9 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     try {
       const res = await api(userPath() + "/rules/" + encodeURIComponent(rule.rule_id) + "/backtest?days=30");
       result = res.ok ? { status: "done", alerts: (res.data && res.data.alerts) || [] }
-        : { status: "error", message: failure(res) };
+        : { status: "error", problem: translateError(failure(res)) };
     } catch (e) {
-      result = { status: "error", message: "Could not reach the engine." };
+      result = { status: "error", problem: problem("Could not reach the engine", ["Check your connection; the backtest can be run again once it is back."]) };
     }
     if (generation !== state.generation) return;
     state.backtests.set(rule.rule_id, result);
@@ -948,7 +1147,7 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     if (!bt) return null;
     if (bt.status === "loading") return h("div", { class: "backtest", role: "status", text: "Running backtest over the last 30 days..." });
     if (bt.status === "error") {
-      return h("div", { class: "backtest" }, h("div", { class: "err", role: "alert", text: bt.message }));
+      return h("div", { class: "backtest" }, h("div", { class: "err", role: "alert" }, renderProblem(bt.problem)));
     }
     if (!bt.alerts.length) {
       return h("div", { class: "backtest", text: "Backtest, last 30 days: this rule would not have fired." });
@@ -1259,6 +1458,7 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
     els["user-id"].addEventListener("change", commitUser);
     els["user-id"].addEventListener("keydown", (e) => { if (e.key === "Enter") commitUser(); });
 
+    renderGuide();
     resetForm();
     let saved = "";
     try { saved = localStorage.getItem(STORAGE_KEY) || ""; } catch (e) { void e; }
