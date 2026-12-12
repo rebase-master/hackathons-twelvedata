@@ -3,7 +3,6 @@ package controller
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -35,14 +34,8 @@ type ruleView struct {
 }
 
 func (h *Controller) create(c *gin.Context) {
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			response.Error(c, http.StatusBadRequest, fmt.Sprintf("body: larger than %d bytes", maxBodyBytes))
-			return
-		}
-		response.Fail(c, err)
+	body, ok := response.ReadBody(c, maxBodyBytes)
+	if !ok {
 		return
 	}
 	rule, err := h.svc.Create(c.Request.Context(), c.Param("user_id"), body)
