@@ -1,0 +1,9 @@
+.env
+*.db
+*.db-wal
+*.db-shm
+/bin/
+/data/
+ai-transcripts/
+ai-transcripts.zip
+state.json
