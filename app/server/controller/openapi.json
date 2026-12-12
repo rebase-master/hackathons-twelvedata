@@ -277,7 +277,7 @@
       "get": {
         "operationId": "backtestRule",
         "summary": "What the rule would have fired over the last N trading days",
-        "description": "Evaluates daily closed candles. Rules with stream-interval indicators (1min, 5min, 1h) are rejected with 400.",
+        "description": "Replays the rule over the last N closed daily candles of every symbol, each symbol with its own state, exactly as the live engine would have evaluated it: an alert is returned on the day the condition turns true and again only after it was false. A rule already true on the day before the window does not fire on the first day. triggered_at is the candle date. Only closed candles count: a candle dated today (UTC) is ignored. Price means the candle close. A symbol or indicator the data provider does not know produces no alerts. Rules with stream-interval indicators (1min, 5min, 1h) are rejected with 400. Nothing is stored.",
         "parameters": [
           {
             "name": "days",
@@ -288,7 +288,8 @@
               "minimum": 1,
               "maximum": 365,
               "default": 30
-            }
+            },
+            "description": "Number of most recent trading days (daily candles) to replay, 1 to 365; default 30."
           }
         ],
         "responses": {
@@ -799,13 +800,14 @@
           "triggered_at": {
             "type": "string",
             "format": "date",
-            "description": "The candle date."
+            "description": "The candle date (YYYY-MM-DD)."
           },
           "values": {
             "type": "object",
             "additionalProperties": {
               "type": "number"
-            }
+            },
+            "description": "Operand values on that candle, keyed by operand: price, indicator:<name>/<interval>?<parameters>."
           }
         }
       },

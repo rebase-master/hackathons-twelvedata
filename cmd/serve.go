@@ -20,7 +20,11 @@ import (
 	alertscontroller "github.com/rebase-master/hackathons-twelvedata/app/alerts/controller"
 	alertsrepository "github.com/rebase-master/hackathons-twelvedata/app/alerts/repository"
 	alerts "github.com/rebase-master/hackathons-twelvedata/app/alerts/service"
+	dailycontroller "github.com/rebase-master/hackathons-twelvedata/app/daily/controller"
+	daily "github.com/rebase-master/hackathons-twelvedata/app/daily/service"
+	dailyworker "github.com/rebase-master/hackathons-twelvedata/app/daily/worker"
 	database "github.com/rebase-master/hackathons-twelvedata/app/database/repository"
+	marketdata "github.com/rebase-master/hackathons-twelvedata/app/marketdata/service"
 	rulescontroller "github.com/rebase-master/hackathons-twelvedata/app/rules/controller"
 	rulesrepository "github.com/rebase-master/hackathons-twelvedata/app/rules/repository"
 	rules "github.com/rebase-master/hackathons-twelvedata/app/rules/service"
@@ -36,6 +40,7 @@ const (
 	defaultPort     = "8080"
 	shutdownTimeout = 10 * time.Second
 	webSocketURL    = "wss://ws.twelvedata.com/v1/quotes/price"
+	restURL         = "https://api.twelvedata.com"
 )
 
 func init() {
@@ -65,6 +70,7 @@ type settings struct {
 	APIKey       string
 	WebSocket    bool
 	WebSocketURL string
+	RESTURL      string
 }
 
 func settingsFromEnv(get func(string) string) (settings, error) {
@@ -74,6 +80,7 @@ func settingsFromEnv(get func(string) string) (settings, error) {
 		APIKey:       get("TWELVEDATA_API_KEY"),
 		WebSocket:    get("WEBSOCKET") == "on",
 		WebSocketURL: webSocketURL,
+		RESTURL:      restURL,
 	}
 	if cfg.WebSocket && cfg.APIKey == "" {
 		return settings{}, errors.New("TWELVEDATA_API_KEY is required when WEBSOCKET=on")
@@ -96,7 +103,8 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 		return err
 	}
 	alertsRepo := alertsrepository.NewAlerts(store)
-	ingest, err := stream.New(ctx, store, rulesService, alerts.New(alertsRepo), streamrepository.NewState(store))
+	alertsService := alerts.New(alertsRepo)
+	ingest, err := stream.New(ctx, store, rulesService, alertsService, streamrepository.NewState(store))
 	if err != nil {
 		return err
 	}
@@ -106,6 +114,15 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 		stopWorker()
 		workers.Wait()
 	}()
+	dailyService := daily.New(marketdata.New(marketdata.Config{BaseURL: cfg.RESTURL, APIKey: cfg.APIKey}))
+	if cfg.APIKey != "" {
+		w := dailyworker.New(store, rulesService, dailyService, alertsService, alertsRepo, logger)
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			w.Run(workerCtx)
+		}()
+	}
 	if cfg.WebSocket {
 		w := worker.New(worker.DefaultConfig(cfg.WebSocketURL, cfg.APIKey), ingest, rulesService, logger)
 		workers.Add(1)
@@ -119,6 +136,7 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 		Handler: server.New(logger,
 			rulescontroller.New(rulesService).Register,
 			alertscontroller.New(alertsRepo).Register,
+			dailycontroller.New(rulesService, dailyService).Register,
 			streamcontroller.New(ingest).Register),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
