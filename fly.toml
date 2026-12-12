@@ -30,3 +30,6 @@ primary_region = "fra"
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"
+
+[[restart]]
+  policy = "always"
