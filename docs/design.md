@@ -244,11 +244,26 @@ type Day struct { Date string; Values rules.Values }
 func (s *Service) Days(ctx context.Context, symbol string, c rules.Condition) ([]Day, error)
 ```
 
-- Candles: `GET /time_series?symbol=S&interval=1day&outputsize=400`. A candle is closed iff its `datetime` (date) is before today's date in `meta.exchange_timezone`; open candles are dropped. Result: closed candles oldest first.
+- Candles: `GET /time_series?symbol=S&interval=1day&outputsize=400`. Rows come newest first and every number is a JSON string (`"close":"1.07843"`), parsed with `strconv.ParseFloat`. The API includes today's still-open candle for crypto and forex with no flag, so a row is closed iff its `datetime` is before today's date in UTC; rows dated today (UTC) or later are dropped. For stocks this cut is the same (their dates are exchange-local and the latest row is the last finished session; a same-day partial row is dropped too). Result: closed candles oldest first, plus `meta.type` for the field rule below.
 - For each distinct non-constant operand key in the condition, one `Source` call (deduplicated by key); `Values[key]` is set for a date when the lookup has it.
 - `priceSource`: close of the candle for the date.
-- `indicatorSource`: `GET /<name>?symbol=S&interval=1day&outputsize=400&<params>` (all parameters except `name`, `interval`, `output`). The value for a date is the `values[]` entry with that `datetime`, field `output` if given, else the field named like the indicator (`rsi`, `sma`, `macd`, ...). Missing date or field → undefined.
-- `fieldSource`: `GET /<endpoint>?symbol=S` where endpoint is the first path segment; the remaining segments walk the JSON (numeric segment on an array = index, otherwise object key); the leaf must be a JSON number or a numeric string. The same value is returned for every date. API error body, missing path or non-numeric leaf → undefined for every date.
+- `indicatorSource`: `GET /<name>?symbol=S&interval=1day&outputsize=400&<params>` (all parameters except `name`, `interval`, `output`). Same string numbers and the same open-row cut as candles (the indicator series also carries today's open value). The value for a date is the `values[]` entry with that `datetime`, key chosen by the output rule below. Missing date or key, or a non-numeric string → undefined.
+- Indicator output: the optional operand parameter `output` names the response key. Default: the indicator's first response key. Indicators with several outputs are listed in one table in `app/rules/service/registry.go`, first entry = default, and an `output` outside the list is a 400 at create:
+
+  | Indicator | Outputs (default first) |
+  | --- | --- |
+  | `macd` | `macd`, `macd_signal`, `macd_hist` |
+  | `bbands` | `upper_band`, `middle_band`, `lower_band` |
+
+  Any other indicator has one output, named like the indicator (`rsi`, `sma`, `ema`, `roc`, ...); if `output` is given for it, it is used as the key and an unknown key is undefined at runtime (the API does not validate it either).
+- `fieldSource`: `GET /<endpoint>?symbol=S` where endpoint is the first path segment. Fundamentals are single-symbol, return real JSON numbers and use `null` for gaps. Resolution tries two candidates on the decoded body, first match wins: (1) the path without the endpoint segment, walked from the body root (`earnings.earnings.0.surprise_prc` → `body.earnings[0].surprise_prc`); (2) the full path walked from the body root (`statistics.valuations_metrics.trailing_pe` → `body.statistics.valuations_metrics.trailing_pe`). Walk: a numeric segment on an array is an index (0 = first), any other segment on an object is a key. The leaf must be a JSON number or a string that `strconv.ParseFloat` accepts. `null`, a missing key, an out-of-range index, a non-numeric string, an object/array leaf, an error body (`"status":"error"`, any 4xx including 403 plan errors and 404 `No earning were found`) and an empty report array all mean undefined. The same value is returned for every date.
+- Company-only endpoints: funds have no company reports, even where the API returns some (live `/earnings` returns data for SPY, QQQ, VTI; public case F03 expects SPY's earnings path to be missing). One table in `app/daily/service/field.go`:
+
+  | Endpoints treated as company-only | Undefined when `meta.type` of the symbol's `/time_series` |
+  | --- | --- |
+  | `earnings`, `income_statement`, `balance_sheet`, `cash_flow`, `earnings_estimate`, `revenue_estimate`, `eps_trend`, `eps_revisions`, `growth_estimates`, `dividends`, `splits` | is not `Common Stock` (case-insensitive) |
+
+  `/time_series` is fetched for every daily evaluation anyway, so the check costs no credit, and the field fetch is skipped entirely (saving the credit) when the type rules it out. Observed type strings: `Physical Currency` (forex), `Digital Currency` (crypto); stocks are `Common Stock`, funds `ETF` and others (`Mutual Fund`, `Preferred Stock`, ...) all fall outside it. Every other endpoint (`statistics`, `profile`, `quote`, ...) resolves for any type.
 - Fixed `outputsize=400` for every daily series so backtests of any length (max 365) and the live worker share one cached response.
 
 ### Live daily rules (`daily/worker`)
@@ -294,7 +309,8 @@ Every 400/401/404 body is exactly `{"error": "<reason>"}`. Reason format: `<path
 | indicator name missing / not `[a-z0-9_]+` | `condition.left.indicator.name: received <value>; send a Twelve Data indicator name such as "rsi", "sma", "ema", "macd", "bbands", "roc"` |
 | interval missing / unsupported | `condition.left.indicator.interval: unsupported interval "13min"; allowed: 1min, 5min, 1h (stream), 1day (daily)` |
 | parameter not number/string/bool, or key not `[a-z_]+` | `condition.left.indicator.time_period: received an object; indicator parameters are numbers, strings or booleans` |
-| reserved parameter | `condition.left.indicator.symbol: reserved; the engine sets symbol, apikey, outputsize and format` |
+| reserved parameter | `condition.left.indicator.symbol: reserved; the engine sets symbol, apikey, outputsize, timezone and format` |
+| unknown `output` for a multi-output indicator | `condition.left.indicator.output: unknown output "signal" for macd; allowed: macd, macd_signal, macd_hist (default macd)` |
 | field not a string `<endpoint>.<path>` (≥ 2 segments, endpoint `[a-z_]+`, no empty segment) | `condition.left.field: received "x"; send "<endpoint>.<path>", e.g. "earnings.earnings.0.surprise_prc" or "statistics.valuations_metrics.trailing_pe"` |
 | mixed modes / daily rule on `EVAL:` | texts in §5 |
 
@@ -351,25 +367,42 @@ One `sync.Mutex` serialises Ingest. `last map[string]time.Time` caches `stream_s
 
 `/eval/ticks` controller: auth, decode, field validation (§6), then `Ingest` with the whole batch; respond after it returns. The WebSocket worker calls the same `Ingest`.
 
+Tick time. `EVAL:` ticks keep their own `timestamp`. Live WebSocket ticks are stamped with the engine's receive time (`time.Now().UTC()`, millisecond precision) by the reader goroutine as each frame is decoded: the API's `timestamp` is unix seconds floored to the minute (many ticks per value), so it cannot order ticks, give `triggered_at`, or bucket candles. That receive time is `Tick.At` everywhere downstream (ordering, `triggered_at`, `last_at`, level 4 candles). On one connection receive times only grow, so a live tick is never older than the previous one; equal milliseconds pass the check (equal is in order). After a reconnect, or a restart, receive times are still later than anything stored, because the clock moved on; the only way to see an older one is a wall-clock step backwards, and then the worker's own filter (below) drops the tick and logs it at warn. Live ticks are therefore never rejected by Ingest in practice, and the worker never sends a failing batch.
+
 ### WebSocket worker (`app/stream/worker`)
 
-- Desired symbols: `index.Symbols(stream)` without `EVAL:` symbols. The rules service calls a registered `func()` after every committed create/delete; the worker receives it on a buffered (size 1) channel, diffs desired vs subscribed and sends `{"action":"subscribe","params":{"symbols":"A,B"}}` / `{"action":"unsubscribe",...}`. A new symbol is subscribed within one loop iteration of the create.
-- Connect with a 10 s timeout; on connect subscribe all desired symbols. Send `{"action":"heartbeat"}` every 10 s. If no message arrives for 30 s, or a read/write fails, close and reconnect after 1 s, doubling to at most 5 s, reset on success. At start it connects immediately, so the stream is live a few seconds after a restart (well inside 30 s).
-- A reader goroutine decodes messages; `{"event":"price","symbol","price","timestamp"}` (timestamp in unix seconds) becomes a `Tick` on a buffered channel (capacity 4096; when full, the oldest is dropped and logged). Other events (`subscribe-status`, `heartbeat`) are logged at debug, failures in `subscribe-status` at warn.
-- The main loop drains up to 256 queued ticks into one `Ingest` call. It drops any tick older than the last one it forwarded for that symbol, so out-of-order WebSocket data never fails a batch; an Ingest error is logged and the batch is dropped.
+- One connection per process to `wss://ws.twelvedata.com/v1/quotes/price` (the key allows at most 3; a 4th closes older ones, so never open a second). The API key goes in the `X-TD-APIKEY` request header, never in the URL (URLs end up in logs).
+- Desired symbols: `index.Symbols(stream)` without `EVAL:` symbols; an `EVAL:` symbol is never sent (the server would parse `EVAL:A` as symbol `EVAL` on exchange `A` and fail it). The rules service calls a registered `func()` after every committed create/delete; the worker receives it on a buffered (size 1) channel, diffs desired vs subscribed and sends `{"action":"subscribe","params":{"symbols":"A,B,C"}}` / `{"action":"unsubscribe","params":{"symbols":"..."}}`: one comma-separated string, all changed symbols of the diff in one frame, split into frames of at most 500 symbols (frames stay far under the 1 MB limit and the server's limit of about 100 client events is never approached). A new symbol is subscribed within one loop iteration of the create, on the live connection; existing subscriptions are unaffected.
+- Connect with a 10 s timeout; on connect subscribe all desired symbols (a new connection has no subscriptions). Send `{"action":"heartbeat"}` every 10 s (answered by `{"event":"heartbeat","status":"ok"}`). If no message arrives for 30 s, or a read/write fails, close and reconnect after 1 s, doubling to at most 5 s, reset on success. At start it connects immediately, so the stream is live a few seconds after a restart (well inside 30 s).
+- A reader goroutine decodes messages; `{"event":"price","symbol","price"}` (`price` is a JSON number) becomes `Tick{Symbol, Price, At: receive time}` on a buffered channel (capacity 4096; when full, the oldest is dropped and logged). The event's `timestamp` is ignored. Identical consecutive prices are normal and are all processed. `subscribe-status` / `unsubscribe-status`: `status` is `ok` or `warning`; every entry of `fails` (may be `null` or empty) is logged at warn with its symbol and removed from the subscribed set, so the next diff retries it after the next create/delete. `heartbeat` events are logged at debug.
+- The main loop drains up to 256 queued ticks into one `Ingest` call. It drops any tick older than the last one it forwarded for that symbol (only possible after a wall-clock step), so WebSocket data never fails a batch; an Ingest error is logged and the batch is dropped.
+- WebSocket usage is counted by Twelve Data separately from the 610 REST credits and never goes through the limiter.
 
 ## 9. Credit limiter and cache (`app/marketdata/service`)
 
 ```go
 type Client struct { /* base URL, API key, http.Client, limiter, cache, in-flight map */ }
-func (c *Client) Get(ctx context.Context, endpoint string, params url.Values, expiry func(body []byte) time.Time) ([]byte, error)
-var ErrNoData = errors.New("no data") // the API answered with an error body other than 429
+type Request struct {
+    Endpoint string     // "time_series", "rsi", "earnings", ...
+    Symbol   string
+    Params   url.Values // without symbol and apikey
+    Batch    bool       // true for time_series and indicators; false for fundamentals and press_releases
+}
+
+func (c *Client) Get(ctx context.Context, r Request, expiry func(body []byte) time.Time) ([]byte, error) // body of this symbol only
+var ErrNoData = errors.New("no data") // the API answered with an error for this symbol (other than 429)
 ```
 
-- Limiter: 610 credits per wall-clock minute (counter reset at each minute boundary). `Acquire(ctx)` blocks until a credit is free in the current minute. On `429` (HTTP status, or body `"code": 429`) the limiter sets the minute's counter to full, so every caller waits for the next minute boundary; the call is then sent again, at most 3 times.
-- Cache key: `endpoint + "?" + params.Encode()` (the API key is added only to the outgoing request). Entries hold the body or `ErrNoData` and an expiry; expired entries are removed when read and by a sweep every 10 minutes, so memory is bounded by the distinct requests of one day.
-- Expiry: `time_series` and indicators → the next midnight in `meta.exchange_timezone` of the response (UTC if absent), when today's candle becomes closed; fundamentals (`field` endpoints) → `now + 12h`; error bodies → the same expiry as the endpoint's data. Network errors and 5xx are not cached.
-- In-flight sharing: a `map[key]*call` under a mutex; concurrent `Get`s for one key wait on the first call's result. Hundreds of rules on one symbol therefore cost one call per distinct (endpoint, parameters) per day, shared by the live worker and every backtest.
+Measured cost: every REST request costs 1 credit, including requests answered with 4xx (only a plain-text `404 page not found` for an unknown path is free). A multi-symbol request (`symbol=A,B,C`, at most 120 symbols; 121+ is HTTP 414) to `/time_series` or an indicator costs 1 credit in total. Fundamentals endpoints are single-symbol (a multi-symbol call is a 404). So the lever is batching across symbols.
+
+- Limiter: 610 credits per wall-clock minute (counter reset at each minute boundary). `Acquire(ctx)` blocks until a credit is free in the current minute. After every response it also reads `Api-Credits-Left`; if that is 0 the minute is marked spent. On `429` (HTTP status, or body `"code": 429`) the limiter marks the minute spent, so every caller waits for the next minute boundary; the call is then sent again, at most 3 times.
+- Batching: `Batch` requests with the same (endpoint, params) wait up to 100 ms in a pending group and are sent as one call with up to 120 comma-joined symbols (a full group is sent at once). The response is a JSON object keyed by symbol as requested when it holds several symbols; decide the shape by the body, not by the request: a top-level `meta`/`values`/`status` means single-symbol. Each symbol's part is cached and returned separately; a part with `"status":"error"` is `ErrNoData` for that symbol only.
+- Errors: a body with `"status":"error"` (any HTTP status, including per-symbol objects inside an HTTP 200 batch) or a non-JSON body is `ErrNoData` and is cached like data, because asking again would cost another credit. Network errors and 5xx are not cached. 414 cannot happen (groups are capped at 120).
+- Cache key: `endpoint + "?" + params.Encode() + "&symbol=" + symbol` (per symbol, so a batch fills one entry per symbol and later single lookups hit it; the API key is only on the outgoing request). Entries hold the body or `ErrNoData` and an expiry; expired entries are removed when read and by a sweep every 10 minutes, so memory is bounded by the distinct requests of one day.
+- Expiry: `time_series` and indicators → the next 00:00 UTC, when today's candle becomes closed; fundamentals (`field` endpoints) → `now + 12h`; `ErrNoData` → the same expiry as the endpoint's data.
+- In-flight sharing: a `map[key]*call` under a mutex; concurrent `Get`s for one key wait on the first call's result. Hundreds of rules on one symbol therefore cost one call per distinct (endpoint, parameters) per day, and thousands of symbols with the same daily indicator cost one call per 120 symbols, shared by the live worker and every backtest.
+- Daily budget example: 3000 symbols with price + `rsi 14` + `sma 20` = 3 × 25 batched calls = 75 credits per day; fundamentals add 1 credit per (symbol, endpoint) per 12 h.
+- Intraday requests (level 4 warm-up) always send `timezone=UTC` (forex intraday otherwise comes in UTC+11) and drop any bar whose end is after now.
 - WebSocket subscriptions do not go through the limiter.
 
 ## 10. Build order
@@ -392,16 +425,17 @@ Each chunk is written test-first with `testing` only, ends with `gofmt`, `golang
 
 **Level 1: daily data**
 
-9. REST client: `app/marketdata/service/limiter.go`, `app/marketdata/service/limiter_test.go` (610 per minute, 429 blocks to next minute, with an injected clock `func() time.Time`), `app/marketdata/service/client.go` (cache, in-flight sharing, ErrNoData), `app/marketdata/service/client_test.go` (httptest: one upstream call for concurrent identical requests, expiry, apikey not in key).
+9. REST client: `app/marketdata/service/limiter.go`, `app/marketdata/service/limiter_test.go` (610 per minute, 429 blocks to next minute, `Api-Credits-Left: 0` blocks, with an injected clock `func() time.Time`), `app/marketdata/service/client.go` (cache, in-flight sharing, ErrNoData for error bodies and non-JSON 404), `app/marketdata/service/client_test.go` (httptest: one upstream call for concurrent identical requests, expiry, apikey sent as query parameter but not in the cache key). Batching is added in chunk 13; until then every `Request` is sent alone.
 10. Daily inputs and backtest: `app/daily/service/sources.go` (price, indicator), `app/daily/service/days.go` (closed candles, Days), `app/daily/service/backtest.go`, `app/daily/service/backtest_test.go` (fixtures cut from `evals/public_candles.json` served by httptest: D01–D13 expectations, priming, stream-interval 400).
 11. Endpoint and live worker: `app/daily/controller/backtest.go`, `app/daily/controller/backtest_test.go`, `app/daily/worker/daily.go`, `app/daily/worker/daily_test.go` (new rule fires on latest candle once, catch-up after downtime, no repeat on rerun).
 
 **Level 6: fundamentals**
 
-12. `app/daily/service/field.go` (fieldSource and JSON path walk), `app/daily/service/field_test.go` (array index, numeric strings, missing path for an ETF, error body), add `"field"` to `sources`; extend `backtest_test.go` with F01–F03 using the `earnings` fixtures in `evals/public_candles.json`.
+12. `app/daily/service/field.go` (fieldSource, two-candidate path walk, company-only endpoint table checked against `meta.type`), `app/daily/service/field_test.go` (both README path examples, array index, out-of-range index, null, numeric strings, non-numeric string, error body, empty report array, ETF type with earnings data present → undefined and no upstream call), add `"field"` to `sources`; extend `backtest_test.go` with F01–F03 using the `earnings` fixtures in `evals/public_candles.json` (SPY fixture served with earnings data and `meta.type` `ETF`, expecting no alerts).
 
 **Levels 5 and 7: scale and credits**
 
-13. `app/alerts/service/cache.go` (write-through in-memory firing state keyed by (rule_id, symbol), loaded lazily, updated only after commit), `app/alerts/service/cache_test.go`, `app/stream/service/ingest_bench_test.go` (thousands of rules over hundreds of symbols, tick latency well under 1 s), `app/daily/worker/daily.go` (symbols processed with bounded concurrency of 8 so the limiter, not the worker, paces credits), README section "How credits are spent".
+13. Credits at scale: `app/marketdata/service/batch.go` (pending groups by (endpoint, params), 100 ms / 120 symbols, split of the keyed response into per-symbol cache entries, per-symbol error objects), `app/marketdata/service/batch_test.go` (250 concurrent symbols → 3 upstream calls; mixed ok/error parts; single-symbol shape detected from the body), `app/daily/worker/daily.go` (issue `Days` for all symbols of a run concurrently with a bound of 256 so their requests land in the same groups), README section "How credits are spent".
+14. Stream at scale: `app/alerts/service/cache.go` (write-through in-memory firing state keyed by (rule_id, symbol), loaded lazily, updated only after commit), `app/alerts/service/cache_test.go`, `app/stream/service/ingest_bench_test.go` (thousands of rules over hundreds of symbols, tick latency well under 1 s).
 
-Level 4 (stream indicators: candle builder in `app/stream/service/candles.go`, incremental `sma`, `ema`, `rsi`, `macd`, `bbands`, `roc`, warm-up from `/time_series`, `candle_state` in the Ingest transaction) and level 8 (news as a daily `Source`) are outside this order and reuse the same registries.
+Level 4 (stream indicators: candle builder in `app/stream/service/candles.go`, incremental `sma`, `ema`, `rsi`, `macd`, `bbands`, `roc`, warm-up from `/time_series` with `timezone=UTC` and batched symbols, `candle_state` in the Ingest transaction) is outside this order and reuses the same registries. Level 8 news source: `GET /press_releases?symbol=S&outputsize=N` (single-symbol, 1 credit; items newest first with a stable string `id`, `datetime` RFC 3339, `title`; empty for crypto and forex); a news rule fires once per new `id`. No further design yet.
