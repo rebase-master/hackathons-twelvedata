@@ -350,3 +350,20 @@ func TestThousandsOfSymbolsAreSubscribedInFewFrames(t *testing.T) {
 	}
 	t.Logf("3000 symbols subscribed in %d frames", frames)
 }
+
+func TestEventForAnEarlierMinuteCorrectsItsClosedCandle(t *testing.T) {
+	h := start(t, time.Hour, noon)
+	conn := h.server.conn(t)
+	h.server.frame(t)
+	minute := noon.Truncate(time.Minute)
+	for i, p := range []float64{10, 20, 30} {
+		h.server.push(t, conn, priceEvent("BTC/USD", p, minute.Add(time.Duration(i)*time.Minute)))
+	}
+	h.server.push(t, conn, priceEvent("BTC/USD", 7, minute))
+	h.eventually("four ticks ingested", func() bool { return h.ingest.Last("BTC/USD").Equal(noon.Add(3 * time.Millisecond)) })
+	var closeAt, low float64
+	row := h.store.Read.QueryRow(`SELECT close, low FROM candles WHERE symbol = 'BTC/USD' AND interval = '1min' AND start = ?`, minute.Format(database.TimeLayout))
+	if err := row.Scan(&closeAt, &low); err != nil || closeAt != 7 || low != 7 {
+		t.Fatalf("close %v low %v err %v", closeAt, low, err)
+	}
+}

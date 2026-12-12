@@ -182,7 +182,7 @@ func (w *Worker) forward(ctx context.Context, prices []price) {
 		}
 		at := Stamp(p.Received, previous)
 		w.previous[p.Symbol] = at
-		ticks[i] = stream.Tick{Symbol: p.Symbol, Price: p.Price, At: at, Bucket: p.Minute}
+		ticks[i] = stream.Tick{Symbol: p.Symbol, Price: p.Price, At: at, Bucket: p.Minute, Live: true}
 	}
 	if _, err := w.ingest.Ingest(ctx, ticks); err != nil {
 		w.logger.Error("ingest websocket ticks", "ticks", len(ticks), "error", err)
