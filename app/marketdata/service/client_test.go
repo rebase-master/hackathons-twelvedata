@@ -358,3 +358,66 @@ func TestSeriesHonoursContext(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestDocumentIsDecodedCachedAndShared(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, q url.Values) {
+		if q.Get("symbol") != "AAPL" {
+			t.Errorf("symbol = %q", q.Get("symbol"))
+		}
+		fmt.Fprint(w, `{"meta":{"symbol":"AAPL"},"earnings":[{"surprise_prc":6.06}],"status":"ok"}`)
+	})
+	client := up.client(newClock())
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			doc, err := client.Document(context.Background(), "earnings", "AAPL")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			rows := doc.(map[string]any)["earnings"].([]any)
+			if rows[0].(map[string]any)["surprise_prc"] != 6.06 {
+				t.Errorf("doc = %v", doc)
+			}
+		}()
+	}
+	wg.Wait()
+	if _, err := client.Document(context.Background(), "earnings", "AAPL"); err != nil {
+		t.Fatal(err)
+	}
+	if up.calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", up.calls.Load())
+	}
+}
+
+func TestDocumentErrorBodiesAreNoDataAndCached(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, _ url.Values) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"code":404,"message":"No earning were found","status":"error"}`)
+	})
+	client := up.client(newClock())
+	for i := 0; i < 2; i++ {
+		if _, err := client.Document(context.Background(), "earnings", "EUR/USD"); !errors.Is(err, ErrNoData) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if up.calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", up.calls.Load())
+	}
+}
+
+func TestDocumentExpiresAfterTwelveHours(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, _ url.Values) { fmt.Fprint(w, `{"statistics":{},"status":"ok"}`) })
+	clock := newClock()
+	client := up.client(clock)
+	_, _ = client.Document(context.Background(), "statistics", "AAPL")
+	clock.mu.Lock()
+	clock.now = clock.now.Add(13 * time.Hour)
+	clock.mu.Unlock()
+	_, _ = client.Document(context.Background(), "statistics", "AAPL")
+	if up.calls.Load() != 2 {
+		t.Fatalf("upstream calls = %d, want 2", up.calls.Load())
+	}
+}

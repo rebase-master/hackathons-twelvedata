@@ -20,6 +20,7 @@ const (
 	maxBatch         = 120
 	maxAttempts      = 3
 	sweepEvery       = 10 * time.Minute
+	documentLifetime = 12 * time.Hour
 	fetchTimeout     = 5 * time.Minute
 	requestTimeout   = 30 * time.Second
 	dailyInterval    = "1day"
@@ -63,6 +64,7 @@ type Client struct {
 
 type entry struct {
 	series  Series
+	doc     any
 	err     error
 	expires time.Time
 }
@@ -70,6 +72,7 @@ type entry struct {
 type call struct {
 	done   chan struct{}
 	series Series
+	doc    any
 	err    error
 }
 
@@ -83,6 +86,7 @@ type group struct {
 
 type result struct {
 	series Series
+	doc    any
 	err    error
 	cache  bool
 }
@@ -131,7 +135,7 @@ func (c *Client) join(endpoint, symbol string, params url.Values) *call {
 	now := c.cfg.Now()
 	if cached, ok := c.cache[key]; ok {
 		if now.Before(cached.expires) {
-			return &call{done: closedChan(), series: cached.series, err: cached.err}
+			return &call{done: closedChan(), series: cached.series, doc: cached.doc, err: cached.err}
 		}
 		delete(c.cache, key)
 	}
@@ -178,7 +182,7 @@ func (c *Client) fetch(g *group) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 	results := map[string]result{}
-	body, err := c.send(ctx, g)
+	body, err := c.send(ctx, g.endpoint, c.seriesQuery(g))
 	if err != nil {
 		for _, symbol := range g.symbols {
 			results[symbol] = result{err: err}
@@ -192,20 +196,21 @@ func (c *Client) fetch(g *group) {
 func (c *Client) complete(g *group, results map[string]result) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := c.cfg.Now()
-	expires := expiry(g.params.Get("interval"), now)
+	expires := expiry(g.params.Get("interval"), c.cfg.Now())
 	for _, symbol := range g.symbols {
-		key := cacheKey(g.endpoint, g.params, symbol)
-		res := results[symbol]
-		pending := c.inflight[key]
-		pending.series, pending.err = res.series, res.err
-		if res.cache {
-			c.cache[key] = entry{series: res.series, err: res.err, expires: expires}
-		}
-		delete(c.inflight, key)
-		close(pending.done)
+		c.settle(cacheKey(g.endpoint, g.params, symbol), results[symbol], expires)
 	}
-	c.sweep(now)
+}
+
+func (c *Client) settle(key string, res result, expires time.Time) {
+	pending := c.inflight[key]
+	pending.series, pending.doc, pending.err = res.series, res.doc, res.err
+	if res.cache {
+		c.cache[key] = entry{series: res.series, doc: res.doc, err: res.err, expires: expires}
+	}
+	delete(c.inflight, key)
+	close(pending.done)
+	c.sweep(c.cfg.Now())
 }
 
 func (c *Client) sweep(now time.Time) {
@@ -235,7 +240,7 @@ func intradaySpan(interval string) time.Duration {
 	return time.Minute
 }
 
-func (c *Client) send(ctx context.Context, g *group) ([]byte, error) {
+func (c *Client) seriesQuery(g *group) url.Values {
 	query := url.Values{}
 	for k, v := range g.params {
 		query[k] = v
@@ -244,15 +249,19 @@ func (c *Client) send(ctx context.Context, g *group) ([]byte, error) {
 	if g.params.Get("interval") != dailyInterval {
 		query.Set("timezone", "UTC")
 	}
+	return query
+}
+
+func (c *Client) send(ctx context.Context, endpoint string, query url.Values) ([]byte, error) {
 	query.Set("apikey", c.cfg.APIKey)
-	target := c.cfg.BaseURL + "/" + g.endpoint + "?" + query.Encode()
+	target := c.cfg.BaseURL + "/" + endpoint + "?" + query.Encode()
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := c.cfg.Limiter.Acquire(ctx); err != nil {
 			return nil, err
 		}
 		status, header, body, err := c.get(ctx, target)
 		if err != nil {
-			return nil, fmt.Errorf("request %s: %w", g.endpoint, err)
+			return nil, fmt.Errorf("request %s: %w", endpoint, err)
 		}
 		if left, err := strconv.Atoi(header.Get("Api-Credits-Left")); err == nil {
 			c.cfg.Limiter.Sync(left)
@@ -262,11 +271,11 @@ func (c *Client) send(ctx context.Context, g *group) ([]byte, error) {
 			continue
 		}
 		if status >= http.StatusInternalServerError {
-			return nil, fmt.Errorf("request %s: provider answered %d", g.endpoint, status)
+			return nil, fmt.Errorf("request %s: provider answered %d", endpoint, status)
 		}
 		return body, nil
 	}
-	return nil, fmt.Errorf("request %s: %w", g.endpoint, errRateLimited)
+	return nil, fmt.Errorf("request %s: %w", endpoint, errRateLimited)
 }
 
 func (c *Client) get(ctx context.Context, target string) (int, http.Header, []byte, error) {
@@ -357,4 +366,59 @@ func parseRow(raw map[string]any, interval string, now time.Time) (Row, bool) {
 func closedBar(date, interval string, now time.Time) bool {
 	start, err := time.ParseInLocation(intradayLayout, date, time.UTC)
 	return err == nil && !start.Add(intradaySpan(interval)).After(now)
+}
+
+func (c *Client) Document(ctx context.Context, endpoint, symbol string) (any, error) {
+	key := "document:" + endpoint + "?symbol=" + symbol
+	pending, owner := c.joinDocument(key)
+	if owner {
+		go c.fetchDocument(key, endpoint, symbol)
+	}
+	select {
+	case <-pending.done:
+		return pending.doc, pending.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (c *Client) joinDocument(key string) (*call, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cached, ok := c.cache[key]; ok {
+		if c.cfg.Now().Before(cached.expires) {
+			return &call{done: closedChan(), doc: cached.doc, err: cached.err}, false
+		}
+		delete(c.cache, key)
+	}
+	if existing, ok := c.inflight[key]; ok {
+		return existing, false
+	}
+	pending := &call{done: make(chan struct{})}
+	c.inflight[key] = pending
+	return pending, true
+}
+
+func (c *Client) fetchDocument(key, endpoint, symbol string) {
+	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+	defer cancel()
+	res := result{}
+	body, err := c.send(ctx, endpoint, url.Values{"symbol": {symbol}})
+	if err != nil {
+		res.err = err
+	} else {
+		res.doc, res.err = parseDocument(body)
+		res.cache = true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.settle(key, res, c.cfg.Now().Add(documentLifetime))
+}
+
+func parseDocument(raw []byte) (any, error) {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc["status"] == "error" || doc["code"] != nil {
+		return nil, ErrNoData
+	}
+	return doc, nil
 }
