@@ -201,7 +201,7 @@ func parseParams(path string, fields map[string]json.RawMessage, params map[stri
 	for _, k := range keys {
 		for _, r := range reservedParams {
 			if k == r {
-				return nil, invalid("%s.%s: reserved; the engine sets symbol, apikey, outputsize and format", path, k)
+				return nil, invalid("%s.%s: reserved; the engine sets symbol, apikey, outputsize, timezone and format", path, k)
 			}
 		}
 		value, ok := paramValue(fields[k])
