@@ -11,7 +11,7 @@ func at(h, m, s int) time.Time { return time.Date(2026, 12, 12, h, m, s, 0, time
 
 func TestBucketsAlignToUTC(t *testing.T) {
 	b := newBook()
-	b.add(1, at(15, 7, 31))
+	b.add(1, at(15, 7, 31), false)
 	for name, want := range map[string]time.Time{"1min": at(15, 7, 0), "5min": at(15, 5, 0), "1h": at(15, 0, 0)} {
 		if got := b.open[name].Start; !got.Equal(want) {
 			t.Errorf("%s start %s, want %s", name, got, want)
@@ -25,7 +25,7 @@ func TestCandleOpensUpdatesAndClosesOnTheFirstTickOfALaterBucket(t *testing.T) {
 		price float64
 		at    time.Time
 	}{{10, at(15, 0, 5)}, {12, at(15, 0, 20)}, {9, at(15, 0, 40)}, {11, at(15, 0, 59)}} {
-		if closed := b.add(tick.price, tick.at); len(closed) != 0 {
+		if closed, _ := b.add(tick.price, tick.at, false); len(closed) != 0 {
 			t.Fatalf("closed early: %+v", closed)
 		}
 	}
@@ -33,7 +33,7 @@ func TestCandleOpensUpdatesAndClosesOnTheFirstTickOfALaterBucket(t *testing.T) {
 	if open.Open != 10 || open.High != 12 || open.Low != 9 || open.Close != 11 {
 		t.Fatalf("open = %+v", open)
 	}
-	closed := b.add(20, at(15, 1, 0))
+	closed, _ := b.add(20, at(15, 1, 0), false)
 	if len(closed) != 1 || closed[0].Interval.Name != "1min" || closed[0].Candle != open {
 		t.Fatalf("closed = %+v", closed)
 	}
@@ -47,8 +47,8 @@ func TestCandleOpensUpdatesAndClosesOnTheFirstTickOfALaterBucket(t *testing.T) {
 
 func TestSeveralIntervalsCloseOnTheSameTick(t *testing.T) {
 	b := newBook()
-	b.add(1, at(15, 59, 59))
-	closed := b.add(2, at(16, 0, 0))
+	b.add(1, at(15, 59, 59), false)
+	closed, _ := b.add(2, at(16, 0, 0), false)
 	names := map[string]bool{}
 	for _, c := range closed {
 		names[c.Interval.Name] = true
@@ -60,8 +60,8 @@ func TestSeveralIntervalsCloseOnTheSameTick(t *testing.T) {
 
 func TestGapsCreateNoCandles(t *testing.T) {
 	b := newBook()
-	b.add(1, at(15, 0, 0))
-	closed := b.add(2, at(15, 30, 0))
+	b.add(1, at(15, 0, 0), false)
+	closed, _ := b.add(2, at(15, 30, 0), false)
 	for _, c := range closed {
 		if c.Interval.Name == "1min" && !c.Candle.Start.Equal(at(15, 0, 0)) {
 			t.Fatalf("synthetic candle %+v", c)
@@ -74,8 +74,8 @@ func TestGapsCreateNoCandles(t *testing.T) {
 
 func TestLateTickJoinsTheOpenCandle(t *testing.T) {
 	b := newBook()
-	b.add(10, at(15, 5, 10))
-	if closed := b.add(15, at(15, 4, 59)); len(closed) != 0 {
+	b.add(10, at(15, 5, 10), false)
+	if closed, _ := b.add(15, at(15, 4, 59), false); len(closed) != 0 {
 		t.Fatalf("late tick closed %+v", closed)
 	}
 	if got := b.open["1min"]; !got.Start.Equal(at(15, 5, 0)) || got.High != 15 || got.Close != 15 || got.Open != 10 {

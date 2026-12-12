@@ -39,8 +39,9 @@ func newBook() *book {
 	return &book{open: map[string]Candle{}, tracked: map[string]*tracked{}}
 }
 
-func (b *book) add(price float64, bucket time.Time) []closedCandle {
+func (b *book) add(price float64, bucket time.Time, live bool) ([]closedCandle, []frame) {
 	var closed []closedCandle
+	var late []frame
 	for _, f := range frames {
 		start := bucket.UTC().Truncate(f.Span)
 		current, ok := b.open[f.Name]
@@ -50,6 +51,8 @@ func (b *book) add(price float64, bucket time.Time) []closedCandle {
 		case start.After(current.Start):
 			closed = append(closed, closedCandle{Interval: f, Candle: current})
 			b.open[f.Name] = Candle{Start: start, Open: price, High: price, Low: price, Close: price}
+		case live && start.Before(current.Start):
+			late = append(late, f)
 		default:
 			current.High = max(current.High, price)
 			current.Low = min(current.Low, price)
@@ -57,7 +60,15 @@ func (b *book) add(price float64, bucket time.Time) []closedCandle {
 			b.open[f.Name] = current
 		}
 	}
-	return closed
+	return closed, late
+}
+
+func (b *book) forget(interval string) {
+	for key, t := range b.tracked {
+		if t.interval == interval {
+			delete(b.tracked, key)
+		}
+	}
 }
 
 func (b *book) feed(closed []closedCandle) {

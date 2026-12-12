@@ -22,6 +22,7 @@ type Tick struct {
 	Price  float64
 	At     time.Time
 	Bucket time.Time
+	Live   bool
 }
 
 type Service struct {
@@ -109,7 +110,10 @@ func (s *Service) apply(ctx context.Context, tx *sql.Tx, tick Tick) error {
 	if err != nil {
 		return err
 	}
-	closed := b.add(tick.Price, tick.Bucket)
+	closed, late := b.add(tick.Price, tick.Bucket, tick.Live)
+	if err := s.correct(ctx, tx, tick, b, late); err != nil {
+		return err
+	}
 	if err := s.storeClosed(ctx, tx, tick.Symbol, closed); err != nil {
 		return err
 	}
@@ -122,6 +126,27 @@ func (s *Service) apply(ctx context.Context, tx *sql.Tx, tick Tick) error {
 	values := b.values(operands, func(interval string) bool { return s.isWarm(tick.Symbol, interval) })
 	values["price"] = tick.Price
 	return s.alerts.Process(ctx, tx, alerts.Event{Symbol: tick.Symbol, At: tick.At, Values: values}, rs)
+}
+
+func (s *Service) correct(ctx context.Context, tx *sql.Tx, tick Tick, b *book, late []frame) error {
+	for _, f := range late {
+		start := tick.Bucket.UTC().Truncate(f.Span)
+		c, found, err := s.candles.ClosedAt(ctx, tx, tick.Symbol, f.Name, start)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		c.High = max(c.High, tick.Price)
+		c.Low = min(c.Low, tick.Price)
+		c.Close = tick.Price
+		if err := s.candles.SaveClosed(ctx, tx, tick.Symbol, f.Name, c); err != nil {
+			return err
+		}
+		b.forget(f.Name)
+	}
+	return nil
 }
 
 func (s *Service) isWarm(symbol, interval string) bool {
