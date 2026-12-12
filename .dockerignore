@@ -1,0 +1,12 @@
+.git
+.idea
+.env
+.env.example
+data
+docs
+evals
+*.db
+*.db-wal
+*.db-shm
+ai-transcripts*
+state.json
