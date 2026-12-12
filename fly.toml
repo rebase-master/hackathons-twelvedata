@@ -23,9 +23,9 @@ primary_region = "fra"
   [[http_service.checks]]
     method = "GET"
     path = "/healthz"
-    interval = "15s"
-    timeout = "3s"
-    grace_period = "10s"
+    interval = "3s"
+    timeout = "2s"
+    grace_period = "3s"
 
 [[vm]]
   size = "shared-cpu-1x"
