@@ -80,7 +80,7 @@ func TestSeriesParsesNumbersAndOrdersOldestFirst(t *testing.T) {
 	if got.Type != "Common Stock" || len(got.Rows) != 2 {
 		t.Fatalf("unexpected series %+v", got)
 	}
-	if got.Rows[0].Date != "2026-12-10" || got.Rows[0].Values["close"] != 1.25 || got.Rows[1].Values["open"] != 1.5 {
+	if got.Rows[0].Date != "2026-12-10" || got.Rows[0].Values.Value("close") != 1.25 || got.Rows[1].Values.Value("open") != 1.5 {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
 }
@@ -144,7 +144,7 @@ func TestSymbolsAreBatchedIntoOneRequest(t *testing.T) {
 			s, err := client.Series(context.Background(), "time_series", symbol, dailyParams)
 			results[i] = err
 			if err == nil {
-				closes[i] = s.Rows[0].Values["close"]
+				closes[i] = s.Rows[0].Values.Value("close")
 			}
 		}()
 	}

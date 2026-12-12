@@ -54,7 +54,7 @@ func lookup(ctx context.Context, client *marketdata.Client, endpoint, symbol str
 	}
 	byDate := make(map[string]float64, len(series.Rows))
 	for _, row := range series.Rows {
-		if value, ok := row.Values[field]; ok {
+		if value, ok := row.Values.Get(field); ok {
 			byDate[row.Date] = value
 		}
 	}

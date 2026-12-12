@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +38,26 @@ var (
 
 type Row struct {
 	Date   string
-	Values map[string]float64
+	Values Fields
+}
+
+type Fields struct {
+	keys []string
+	nums []float64
+}
+
+func (f Fields) Get(key string) (float64, bool) {
+	for i, k := range f.keys {
+		if k == key {
+			return f.nums[i], true
+		}
+	}
+	return 0, false
+}
+
+func (f Fields) Value(key string) float64 {
+	value, _ := f.Get(key)
+	return value
 }
 
 type Series struct {
@@ -338,9 +358,13 @@ func parseSeries(raw []byte, interval string, now time.Time) (Series, error) {
 	rows := make([]Row, 0, len(doc.Values))
 	for i := len(doc.Values) - 1; i >= 0; i-- {
 		row, ok := parseRow(doc.Values[i], interval, now)
-		if ok {
-			rows = append(rows, row)
+		if !ok {
+			continue
 		}
+		if n := len(rows); n > 0 && slices.Equal(rows[n-1].Values.keys, row.Values.keys) {
+			row.Values.keys = rows[n-1].Values.keys
+		}
+		rows = append(rows, row)
 	}
 	return Series{Type: doc.Meta.Type, Rows: rows}, nil
 }
@@ -353,18 +377,23 @@ func parseRow(raw map[string]any, interval string, now time.Time) (Row, bool) {
 	if interval != dailyInterval && !closedBar(date, interval, now) {
 		return Row{}, false
 	}
-	values := make(map[string]float64, len(raw))
-	for key, value := range raw {
-		switch v := value.(type) {
+	keys := make([]string, 0, len(raw))
+	for key := range raw {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	fields := Fields{keys: keys[:0], nums: make([]float64, 0, len(keys))}
+	for _, key := range keys {
+		switch v := raw[key].(type) {
 		case string:
 			if f, err := strconv.ParseFloat(v, 64); err == nil && key != "datetime" {
-				values[key] = f
+				fields.keys, fields.nums = append(fields.keys, key), append(fields.nums, f)
 			}
 		case float64:
-			values[key] = v
+			fields.keys, fields.nums = append(fields.keys, key), append(fields.nums, v)
 		}
 	}
-	return Row{Date: date, Values: values}, true
+	return Row{Date: date, Values: fields}, true
 }
 
 func closedBar(date, interval string, now time.Time) bool {

@@ -149,7 +149,11 @@ func TestLoadFirstPassStaysWithinTheCreditLimit(t *testing.T) {
 	rig.populate(loadRules, fieldEvery)
 	took, first := rig.sweep()
 	alerts := rig.alertCount()
-	t.Logf("heap after the first pass: %d MiB", heapMiB())
+	heap := heapMiB()
+	t.Logf("heap after the first pass: %d MiB", heap)
+	if heap > 300 {
+		t.Fatalf("heap after the first pass = %d MiB, the 512 MiB machine would not hold the cache of %d instruments", heap, instrumentSum)
+	}
 	t.Logf("first pass: %d requests (%s), 429s %d, peak %d credits/min, per minute %s, simulated time %s, alerts %d",
 		first.requests, first.endpoints(), first.limited, first.peakMinute, first.minutes(rig.clock.base), took.Round(time.Second), alerts)
 	if first.limited != 0 || first.peakMinute > creditsPerMin {

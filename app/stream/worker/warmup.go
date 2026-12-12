@@ -84,7 +84,7 @@ func (w *Warmup) warm(ctx context.Context, pair stream.Pair) error {
 			continue
 		}
 		bars = append(bars, stream.Candle{
-			Start: start, Open: row.Values["open"], High: row.Values["high"], Low: row.Values["low"], Close: row.Values["close"],
+			Start: start, Open: row.Values.Value("open"), High: row.Values.Value("high"), Low: row.Values.Value("low"), Close: row.Values.Value("close"),
 		})
 	}
 	if err := w.ingest.Warm(ctx, pair.Symbol, pair.Interval, bars); err != nil {
