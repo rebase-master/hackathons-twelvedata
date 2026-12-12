@@ -194,3 +194,75 @@ func (s *Service) saveOpen(ctx context.Context, tx *sql.Tx, symbol string) error
 	}
 	return nil
 }
+
+type Pair struct{ Symbol, Interval string }
+
+func (s *Service) ColdPairs() []Pair {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var pairs []Pair
+	for _, symbol := range s.index.Symbols(rules.ModeStream) {
+		if strings.HasPrefix(symbol, evalPrefix) {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, op := range streamIndicators(s.index.Rules(symbol)) {
+			interval := op.Params["interval"]
+			if !seen[interval] && !s.warm[warmKey(symbol, interval)] {
+				seen[interval] = true
+				pairs = append(pairs, Pair{Symbol: symbol, Interval: interval})
+			}
+		}
+	}
+	return pairs
+}
+
+func (s *Service) Warm(ctx context.Context, symbol, interval string, bars []Candle) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	span, ok := spanOf(interval)
+	if !ok || len(bars) == 0 {
+		return nil
+	}
+	var b *book
+	err := s.store.WriteTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if b, err = s.bookFor(ctx, tx, symbol); err != nil {
+			return err
+		}
+		open, hasOpen := b.open[interval]
+		var newest time.Time
+		for _, bar := range bars {
+			if hasOpen && !bar.Start.Before(open.Start) {
+				continue
+			}
+			if err := s.candles.SaveClosed(ctx, tx, symbol, interval, bar); err != nil {
+				return err
+			}
+			if bar.Start.After(newest) {
+				newest = bar.Start
+			}
+		}
+		return s.candles.Prune(ctx, tx, symbol, interval, newest.Add(-maxClosedCandles*span))
+	})
+	if err != nil {
+		delete(s.books, symbol)
+		return err
+	}
+	for key, t := range b.tracked {
+		if t.interval == interval {
+			delete(b.tracked, key)
+		}
+	}
+	s.warm[warmKey(symbol, interval)] = true
+	return nil
+}
+
+func spanOf(interval string) (time.Duration, bool) {
+	for _, f := range frames {
+		if f.Name == interval {
+			return f.Span, true
+		}
+	}
+	return 0, false
+}

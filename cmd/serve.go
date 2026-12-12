@@ -114,7 +114,8 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 		stopWorker()
 		workers.Wait()
 	}()
-	dailyService := daily.New(marketdata.New(marketdata.Config{BaseURL: cfg.RESTURL, APIKey: cfg.APIKey}))
+	client := marketdata.New(marketdata.Config{BaseURL: cfg.RESTURL, APIKey: cfg.APIKey})
+	dailyService := daily.New(client)
 	if cfg.APIKey != "" {
 		w := dailyworker.New(store, rulesService, dailyService, alertsService, alertsRepo, logger)
 		workers.Add(1)
@@ -125,10 +126,15 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg se
 	}
 	if cfg.WebSocket {
 		w := worker.New(worker.DefaultConfig(cfg.WebSocketURL, cfg.APIKey), ingest, rulesService, logger)
-		workers.Add(1)
+		warmup := worker.NewWarmup(client, ingest, rulesService, logger)
+		workers.Add(2)
 		go func() {
 			defer workers.Done()
 			w.Run(workerCtx)
+		}()
+		go func() {
+			defer workers.Done()
+			warmup.Run(workerCtx)
 		}()
 	}
 	gin.SetMode(gin.ReleaseMode)
