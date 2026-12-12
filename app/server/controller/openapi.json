@@ -414,6 +414,23 @@
         }
       }
     },
+    "/": {
+      "get": {
+        "operationId": "ui",
+        "summary": "Web interface",
+        "description": "A single HTML page that creates rules, lists them, runs backtests and shows the alert feed for one user id. It calls the endpoints below from the browser.",
+        "responses": {
+          "200": {
+            "description": "The page",
+            "content": {
+              "text/html": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "health",

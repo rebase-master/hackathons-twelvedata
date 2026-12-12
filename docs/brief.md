@@ -152,10 +152,10 @@ This is how we write, and it's a plus:
 
 A script creates users and rules through the API during the day and after 19:12, then compares alerts against a reference on the same stream: misses, extras, duplicates, latency. At the demo: `kill -9` and restart. Our engineers read the code.
 
-**Public evals.** [`evals/`](evals/) has public test cases and `run_evals.py`, a script you can point at your engine as often as you like. It covers validation, CRUD, daily backtests, the stream and restart. We grade with a larger hidden set of the same kinds of checks: other symbols, other operators, deeper nesting. Build for the general case, not just the public cases. A level counts if it passes its hidden checks.
+**Public evals.** [`evals/`](../evals/) has public test cases and `run_evals.py`, a script you can point at your engine as often as you like. It covers validation, CRUD, daily backtests, the stream and restart. We grade with a larger hidden set of the same kinds of checks: other symbols, other operators, deeper nesting. Build for the general case, not just the public cases. A level counts if it passes its hidden checks.
 
 ## Submission
 
 Solo, Go, AI allowed. By 19:12: a public HTTPS URL, the repository and a README (how to run it, which levels you completed, how rules are found for a tick, how duplicate alerts are prevented, how credits are spent). Demo at 19:45, no slides.
 
-Also send the full transcripts of your AI sessions, as they are: we'll study how people build with AI. They don't affect your score. Send only sessions about the task, and remove nothing but secrets and personal messages. We use them internally and don't publish them. How to export them is in [`ai-transcripts-export.md`](ai-transcripts-export.md). Some tools only keep a conversation if you export it before you close it, so read it now.
+Also send the full transcripts of your AI sessions, as they are: we'll study how people build with AI. They don't affect your score. Send only sessions about the task, and remove nothing but secrets and personal messages. We use them internally and don't publish them. How to export them is in [`ai-transcripts-export.md`](../ai-transcripts-export.md). Some tools only keep a conversation if you export it before you close it, so read it now.
