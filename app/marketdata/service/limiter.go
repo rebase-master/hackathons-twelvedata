@@ -16,7 +16,11 @@ type Limiter struct {
 }
 
 func NewLimiter(limit int, now func() time.Time) *Limiter {
-	return &Limiter{limit: limit, now: now, wait: sleep}
+	return NewTimedLimiter(limit, now, sleep)
+}
+
+func NewTimedLimiter(limit int, now func() time.Time, wait func(ctx context.Context, d time.Duration) error) *Limiter {
+	return &Limiter{limit: limit, now: now, wait: wait}
 }
 
 func (l *Limiter) Acquire(ctx context.Context) error {
@@ -35,7 +39,7 @@ func (l *Limiter) Sync(creditsLeft int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.roll()
-	l.used = max(0, l.limit-creditsLeft)
+	l.used = max(l.used, l.limit-creditsLeft)
 }
 
 func (l *Limiter) Exhaust() {

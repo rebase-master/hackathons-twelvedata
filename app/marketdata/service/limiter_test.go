@@ -100,3 +100,31 @@ func TestLimiterAcquireHonoursContext(t *testing.T) {
 		t.Fatal("a cancelled context must stop the wait")
 	}
 }
+
+func TestLimiterIgnoresAServerCountHigherThanItsOwn(t *testing.T) {
+	limiter, clock := newTestLimiter(610)
+	limiter.Sync(100)
+	limiter.Sync(300)
+	for i := 0; i < 101; i++ {
+		if err := limiter.Acquire(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(clock.waits) != 1 {
+		t.Fatalf("a late response with a higher credit count must not give credits back; waits = %v", clock.waits)
+	}
+}
+
+func TestLimiterAdoptsALowerServerCount(t *testing.T) {
+	limiter, clock := newTestLimiter(610)
+	for i := 0; i < 5; i++ {
+		_ = limiter.Acquire(context.Background())
+	}
+	limiter.Sync(20)
+	for i := 0; i < 21; i++ {
+		_ = limiter.Acquire(context.Background())
+	}
+	if len(clock.waits) != 1 {
+		t.Fatalf("only 20 credits were left; waits = %v", clock.waits)
+	}
+}
