@@ -10,6 +10,7 @@ import (
 	alerts "github.com/rebase-master/hackathons-twelvedata/app/alerts/service"
 	daily "github.com/rebase-master/hackathons-twelvedata/app/daily/service"
 	database "github.com/rebase-master/hackathons-twelvedata/app/database/repository"
+	marketdata "github.com/rebase-master/hackathons-twelvedata/app/marketdata/service"
 	rules "github.com/rebase-master/hackathons-twelvedata/app/rules/service"
 )
 
@@ -54,6 +55,7 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func (w *Worker) Sweep(ctx context.Context) {
+	ctx = marketdata.Background(ctx)
 	symbols := w.index.Symbols(rules.ModeDaily)
 	_ = daily.Each(ctx, maxParallel, len(symbols), func(ctx context.Context, i int) error {
 		if err := w.symbol(ctx, symbols[i]); err != nil {
