@@ -1,0 +1,12 @@
+{
+ "meta": {
+  "symbol": "SPY",
+  "name": "State Street SPDR S&P 500 ETF Trust",
+  "currency": "USD",
+  "exchange": "NYSE",
+  "mic_code": "ARCX",
+  "exchange_timezone": "America/New_York",
+  "period": "Annual"
+ },
+ "balance_sheet": []
+}

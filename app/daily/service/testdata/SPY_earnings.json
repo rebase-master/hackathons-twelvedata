@@ -1,0 +1,29 @@
+{
+ "meta": {
+  "symbol": "SPY",
+  "name": "State Street SPDR S&P 500 ETF Trust",
+  "currency": "USD",
+  "exchange": "NYSE",
+  "mic_code": "ARCX",
+  "exchange_timezone": "America/New_York"
+ },
+ "earnings": [
+  {
+   "date": "2026-07-29",
+   "time": "After Hours",
+   "eps_estimate": 1.19,
+   "eps_actual": 1.35,
+   "difference": 0.16,
+   "surprise_prc": 13.45
+  },
+  {
+   "date": "2026-07-20",
+   "time": "After Hours",
+   "eps_estimate": 0.34,
+   "eps_actual": 0.36,
+   "difference": 0.02,
+   "surprise_prc": 5.88
+  }
+ ],
+ "status": "ok"
+}

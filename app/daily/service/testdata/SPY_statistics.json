@@ -1,0 +1,86 @@
+{
+ "meta": {
+  "symbol": "SPY",
+  "name": "State Street SPDR S&P 500 ETF Trust",
+  "currency": "USD",
+  "exchange": "NYSE",
+  "mic_code": "ARCX",
+  "exchange_timezone": "America/New_York"
+ },
+ "statistics": {
+  "valuations_metrics": {
+   "market_capitalization": 655998451712,
+   "enterprise_value": 0,
+   "trailing_pe": 21.530834,
+   "forward_pe": null,
+   "peg_ratio": null,
+   "price_to_sales_ttm": null,
+   "price_to_book_mrq": null,
+   "enterprise_to_revenue": null,
+   "enterprise_to_ebitda": null
+  },
+  "financials": {
+   "fiscal_year_ends": null,
+   "most_recent_quarter": null,
+   "gross_margin": null,
+   "profit_margin": null,
+   "operating_margin": null,
+   "return_on_assets_ttm": null,
+   "return_on_equity_ttm": null,
+   "income_statement": {
+    "revenue_ttm": 0,
+    "revenue_per_share_ttm": null,
+    "quarterly_revenue_growth": null,
+    "gross_profit_ttm": 0,
+    "ebitda": 0,
+    "net_income_to_common_ttm": 0,
+    "diluted_eps_ttm": null,
+    "quarterly_earnings_growth_yoy": null
+   },
+   "balance_sheet": {
+    "total_cash_mrq": 0,
+    "total_cash_per_share_mrq": null,
+    "total_debt_mrq": 0,
+    "total_debt_to_equity_mrq": null,
+    "current_ratio_mrq": null,
+    "book_value_per_share_mrq": null
+   },
+   "cash_flow": {
+    "operating_cash_flow_ttm": 0,
+    "levered_free_cash_flow_ttm": 0
+   }
+  },
+  "stock_statistics": {
+   "shares_outstanding": null,
+   "float_shares": null,
+   "avg_10_volume": 41825742,
+   "avg_90_volume": 57330184,
+   "shares_short": null,
+   "short_ratio": null,
+   "short_percent_of_shares_outstanding": null,
+   "percent_held_by_insiders": null,
+   "percent_held_by_institutions": null
+  },
+  "stock_price_summary": {
+   "fifty_two_week_low": 629.28,
+   "fifty_two_week_high": 781.62,
+   "fifty_two_week_change": 3.482,
+   "beta": null,
+   "day_50_ma": 750.093,
+   "day_200_ma": 735.2569
+  },
+  "dividends_and_splits": {
+   "forward_annual_dividend_rate": 7.556,
+   "forward_annual_dividend_yield": 0.010712108612933946,
+   "trailing_annual_dividend_rate": 7.583,
+   "trailing_annual_dividend_yield": 0.010750386396489958,
+   "5_year_average_dividend_yield": null,
+   "payout_ratio": null,
+   "dividend_frequency": "Quarterly",
+   "dividend_date": null,
+   "ex_dividend_date": "2026-09-18",
+   "last_split_factor": null,
+   "last_split_date": null
+  }
+ }
+}

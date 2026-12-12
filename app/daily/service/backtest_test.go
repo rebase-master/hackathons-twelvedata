@@ -34,6 +34,8 @@ type fakeAPI struct {
 	server *httptest.Server
 	calls  atomic.Int64
 	data   map[string][]fixtureRow
+	docs   map[string]string
+	types  map[string]string
 }
 
 func newFakeAPI(t *testing.T, data map[string][]fixtureRow) *fakeAPI {
@@ -47,6 +49,10 @@ func (a *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	a.calls.Add(1)
 	endpoint := strings.TrimPrefix(r.URL.Path, "/")
 	symbols := strings.Split(r.URL.Query().Get("symbol"), ",")
+	if doc, ok := a.docs[endpoint+"/"+symbols[0]]; ok {
+		fmt.Fprint(w, doc)
+		return
+	}
 	if endpoint != "time_series" && endpoint != "rsi" && endpoint != "sma" && endpoint != "macd" {
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, "404 page not found")
@@ -84,7 +90,11 @@ func (a *fakeAPI) body(endpoint, symbol string) string {
 		}
 		values = append(values, fmt.Sprintf(`{"datetime":%q,%s}`, r.Date, fields))
 	}
-	return fmt.Sprintf(`{"meta":{"symbol":%q,"type":"Common Stock"},"values":[%s],"status":"ok"}`, symbol, strings.Join(values, ","))
+	kind := "Common Stock"
+	if t, ok := a.types[symbol]; ok {
+		kind = t
+	}
+	return fmt.Sprintf(`{"meta":{"symbol":%q,"type":%q},"values":[%s],"status":"ok"}`, symbol, kind, strings.Join(values, ","))
 }
 
 func newService(t *testing.T, data map[string][]fixtureRow) (*Service, *fakeAPI) {
@@ -149,27 +159,51 @@ func publicFixtures(t *testing.T) map[string][]fixtureRow {
 	return data
 }
 
+type publicCase struct {
+	ID       string          `json:"id"`
+	Rule     json.RawMessage `json:"rule"`
+	Days     int             `json:"days"`
+	Expected []struct {
+		Symbol string `json:"symbol"`
+		Date   string `json:"date"`
+	} `json:"expected"`
+}
+
+func publicDocs(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile("../../../evals/public_candles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Earnings map[string]json.RawMessage `json:"earnings"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	docs := map[string]string{"earnings/SPY": fixture(t, "SPY_earnings")}
+	for symbol, rows := range file.Earnings {
+		docs["earnings/"+symbol] = fmt.Sprintf(`{"meta":{"symbol":%q},"earnings":%s,"status":"ok"}`, symbol, rows)
+	}
+	return docs
+}
+
 func TestPublicDailyCases(t *testing.T) {
 	raw, err := os.ReadFile("../../../evals/public_cases.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var cases struct {
-		Daily []struct {
-			ID       string          `json:"id"`
-			Rule     json.RawMessage `json:"rule"`
-			Days     int             `json:"days"`
-			Expected []struct {
-				Symbol string `json:"symbol"`
-				Date   string `json:"date"`
-			} `json:"expected"`
-		} `json:"daily"`
+		Daily        []publicCase `json:"daily"`
+		Fundamentals []publicCase `json:"fundamentals"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	svc, _ := newService(t, publicFixtures(t))
-	for _, c := range cases.Daily {
+	svc, api := newService(t, publicFixtures(t))
+	api.docs = publicDocs(t)
+	api.types = map[string]string{"SPY": "ETF"}
+	for _, c := range append(cases.Daily, cases.Fundamentals...) {
 		t.Run(c.ID, func(t *testing.T) {
 			rule, err := rules.ParseRule(c.Rule)
 			if err != nil {
@@ -411,5 +445,60 @@ func TestBacktestReportsUpstreamFailure(t *testing.T) {
 	var upstream *UpstreamError
 	if !errors.As(err, &upstream) || strings.Contains(err.Error(), testKey) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBacktestFieldShapes(t *testing.T) {
+	data := series("A", 1, 2, 3)
+	data["SPY"] = data["A"]
+	svc, api := newService(t, data)
+	api.types = map[string]string{"SPY": "ETF"}
+	api.docs = map[string]string{
+		"statistics/A":       fixture(t, "AAPL_statistics"),
+		"statistics/SPY":     fixture(t, "SPY_statistics"),
+		"earnings/A":         fixture(t, "AAPL_earnings"),
+		"earnings/SPY":       fixture(t, "SPY_earnings"),
+		"balance_sheet/SPY":  fixture(t, "SPY_balance_sheet"),
+		"income_statement/A": fixture(t, "AAPL_income_statement"),
+	}
+	const pe = `{"field":"statistics.valuations_metrics.trailing_pe"}`
+	tests := []struct {
+		name      string
+		symbols   []string
+		condition string
+		want      []string
+	}{
+		{"statistics path fires once on the first day", []string{"A"}, `{"left":` + pe + `,"op":"gt","right":{"value":30}}`, []string{"A@2026-12-01"}},
+		{"constant field never crosses a constant", []string{"A"}, `{"left":` + pe + `,"op":"crosses_above","right":{"value":30}}`, nil},
+		{"out of range index", []string{"A"}, `{"left":{"field":"earnings.earnings.9.surprise_prc"},"op":"gt","right":{"value":0}}`, nil},
+		{"fund with a report endpoint", []string{"SPY"}, `{"left":{"field":"earnings.earnings.0.surprise_prc"},"op":"gt","right":{"value":0}}`, nil},
+		{"fund with statistics", []string{"SPY"}, `{"left":` + pe + `,"op":"gt","right":{"value":20}}`, []string{"SPY@2026-12-01"}},
+		{"field against field", []string{"A"}, `{"left":{"field":"earnings.earnings.0.eps_actual"},"op":"gt","right":{"field":"earnings.earnings.0.eps_estimate"}}`, []string{"A@2026-12-01"}},
+		{"field against indicator", []string{"A"}, `{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"crosses_above","right":{"field":"income_statement.income_statement.1.eps_diluted"}}`, nil},
+		{"field and price crossing", []string{"A"}, `{"all":[{"left":` + pe + `,"op":"gt","right":{"value":30}},{"left":{"price":{}},"op":"crosses_above","right":{"value":1.5}}]}`, []string{"A@2026-12-02"}},
+		{"field in nested any", []string{"A"}, `{"all":[{"any":[{"all":[{"left":` + pe + `,"op":"lt","right":{"value":1}},{"left":{"price":{}},"op":"gt","right":{"value":0}}]},{"left":{"price":{}},"op":"gte","right":{"value":3}}]},{"left":` + pe + `,"op":"gt","right":{"value":30}}]}`, []string{"A@2026-12-03"}},
+		{"field and value only is a daily rule", []string{"A"}, `{"left":` + pe + `,"op":"gt","right":{"value":30}}`, []string{"A@2026-12-01"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rule := mustRule(t, tt.symbols, tt.condition)
+			alerts, err := svc.Backtest(context.Background(), rule, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hits(alerts); !same(got, tt.want) {
+				t.Fatalf("got %v want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBacktestFieldValuesAreReported(t *testing.T) {
+	svc, api := newService(t, series("A", 1))
+	api.docs = map[string]string{"statistics/A": fixture(t, "AAPL_statistics")}
+	rule := mustRule(t, []string{"A"}, `{"left":{"field":"statistics.valuations_metrics.trailing_pe"},"op":"gt","right":{"value":30}}`)
+	alerts, err := svc.Backtest(context.Background(), rule, 30)
+	if err != nil || len(alerts) != 1 || alerts[0].Values["field:statistics.valuations_metrics.trailing_pe"] != 38.02116 {
+		t.Fatalf("%+v %v", alerts, err)
 	}
 }

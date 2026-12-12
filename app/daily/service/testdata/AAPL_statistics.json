@@ -1,0 +1,86 @@
+{
+ "meta": {
+  "symbol": "AAPL",
+  "name": "Apple Inc.",
+  "currency": "USD",
+  "exchange": "NASDAQ",
+  "mic_code": "XNGS",
+  "exchange_timezone": "America/New_York"
+ },
+ "statistics": {
+  "valuations_metrics": {
+   "market_capitalization": 4921323288978,
+   "enterprise_value": 4999479820288,
+   "trailing_pe": 38.02116,
+   "forward_pe": 32.292816,
+   "peg_ratio": 32.292816,
+   "price_to_sales_ttm": 10.362094,
+   "price_to_book_mrq": 44.266823,
+   "enterprise_to_revenue": 10.441,
+   "enterprise_to_ebitda": 29.154
+  },
+  "financials": {
+   "fiscal_year_ends": "2026-09-26",
+   "most_recent_quarter": "2026-09-30",
+   "gross_margin": 0.4788734855036383,
+   "profit_margin": 0.27604,
+   "operating_margin": 0.33009997,
+   "return_on_assets_ttm": 0.25868,
+   "return_on_equity_ttm": 1.42257,
+   "income_statement": {
+    "revenue_ttm": 478833999872,
+    "revenue_per_share_ttm": 32.658,
+    "quarterly_revenue_growth": 0.117,
+    "gross_profit_ttm": 233602007040,
+    "ebitda": 171486000000,
+    "net_income_to_common_ttm": 132175003648,
+    "diluted_eps_ttm": 8.98,
+    "quarterly_earnings_growth_yoy": 0.118
+   },
+   "balance_sheet": {
+    "total_cash_mrq": 56722001920,
+    "total_cash_per_share_mrq": 3.903,
+    "total_debt_mrq": 94478999552,
+    "total_debt_to_equity_mrq": 84.286,
+    "current_ratio_mrq": 1.023,
+    "book_value_per_share_mrq": 7.713
+   },
+   "cash_flow": {
+    "operating_cash_flow_ttm": 145096998912,
+    "levered_free_cash_flow_ttm": 105658376192
+   }
+  },
+  "stock_statistics": {
+   "shares_outstanding": 14532259000,
+   "float_shares": 14507477291,
+   "avg_10_volume": 36212910,
+   "avg_90_volume": 46433650,
+   "shares_short": 164838306,
+   "short_ratio": 3.23,
+   "short_percent_of_shares_outstanding": 0.0114,
+   "percent_held_by_insiders": 0.01686,
+   "percent_held_by_institutions": 0.66537005
+  },
+  "stock_price_summary": {
+   "fifty_two_week_low": 243.42,
+   "fifty_two_week_high": 360.83,
+   "fifty_two_week_change": 19.058,
+   "beta": 1.071,
+   "day_50_ma": 345.8036,
+   "day_200_ma": 308.63046
+  },
+  "dividends_and_splits": {
+   "forward_annual_dividend_rate": 1.08,
+   "forward_annual_dividend_yield": 0.003191017760517496,
+   "trailing_annual_dividend_rate": 1.07,
+   "trailing_annual_dividend_yield": 0.0031614712997719637,
+   "5_year_average_dividend_yield": 0.46,
+   "payout_ratio": 0.118,
+   "dividend_frequency": "Quarterly",
+   "dividend_date": "2026-11-16",
+   "ex_dividend_date": "2026-11-12",
+   "last_split_factor": "4-for-1 split",
+   "last_split_date": "2020-08-31"
+  }
+ }
+}

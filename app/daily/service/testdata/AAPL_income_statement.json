@@ -1,0 +1,73 @@
+{
+ "meta": {
+  "symbol": "AAPL",
+  "name": "Apple Inc.",
+  "currency": "USD",
+  "exchange": "NASDAQ",
+  "mic_code": "XNGS",
+  "exchange_timezone": "America/New_York",
+  "period": "Annual"
+ },
+ "income_statement": [
+  {
+   "fiscal_date": "2026-09-30",
+   "year": 2027,
+   "sales": 478834000000,
+   "cost_of_goods": 245232000000,
+   "gross_profit": 233602000000,
+   "operating_expense": {
+    "research_and_development": 45765000000,
+    "selling_general_and_administrative": 29774000000,
+    "other_operating_expenses": null
+   },
+   "operating_income": 158063000000,
+   "non_operating_interest": {
+    "income": null,
+    "expense": null
+   },
+   "other_income_expense": 1174000000,
+   "pretax_income": 159237000000,
+   "income_tax": 27062000000,
+   "net_income": 132175000000,
+   "eps_basic": 9.01,
+   "eps_diluted": 8.98,
+   "basic_shares_outstanding": 14661935000,
+   "diluted_shares_outstanding": 14720306000,
+   "ebit": 158063000000,
+   "ebitda": 171486000000,
+   "net_income_continuous_operations": 132175000000,
+   "minority_interests": null,
+   "preferred_stock_dividends": null
+  },
+  {
+   "fiscal_date": "2025-09-30",
+   "year": 2026,
+   "sales": 416161000000,
+   "cost_of_goods": 220960000000,
+   "gross_profit": 195201000000,
+   "operating_expense": {
+    "research_and_development": 34550000000,
+    "selling_general_and_administrative": 27601000000,
+    "other_operating_expenses": null
+   },
+   "operating_income": 133050000000,
+   "non_operating_interest": {
+    "income": null,
+    "expense": null
+   },
+   "other_income_expense": -321000000,
+   "pretax_income": 132729000000,
+   "income_tax": 20719000000,
+   "net_income": 112010000000,
+   "eps_basic": 7.49,
+   "eps_diluted": 7.46,
+   "basic_shares_outstanding": 14948500000,
+   "diluted_shares_outstanding": 15004697000,
+   "ebit": 133050000000,
+   "ebitda": 144748000000,
+   "net_income_continuous_operations": 112010000000,
+   "minority_interests": null,
+   "preferred_stock_dividends": null
+  }
+ ]
+}

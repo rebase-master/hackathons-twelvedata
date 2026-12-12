@@ -1,0 +1,149 @@
+{
+ "meta": {
+  "symbol": "AAPL",
+  "name": "Apple Inc.",
+  "currency": "USD",
+  "exchange": "NASDAQ",
+  "mic_code": "XNGS",
+  "exchange_timezone": "America/New_York",
+  "period": "Annual"
+ },
+ "balance_sheet": [
+  {
+   "fiscal_date": "2026-09-30",
+   "year": 2027,
+   "assets": {
+    "current_assets": {
+     "cash": 32686000000,
+     "cash_equivalents": 3619000000,
+     "cash_and_cash_equivalents": 36305000000,
+     "other_short_term_investments": 20417000000,
+     "accounts_receivable": 43817000000,
+     "other_receivables": 39896000000,
+     "inventory": 14541000000,
+     "prepaid_assets": null,
+     "restricted_cash": null,
+     "assets_held_for_sale": null,
+     "hedging_assets": null,
+     "other_current_assets": 18881000000,
+     "total_current_assets": 173857000000
+    },
+    "non_current_assets": {
+     "properties": 0,
+     "land_and_improvements": 29413000000,
+     "machinery_furniture_equipment": 84379000000,
+     "construction_in_progress": null,
+     "leases": 16143000000,
+     "accumulated_depreciation": -77851000000,
+     "goodwill": 20278000000,
+     "investment_properties": null,
+     "financial_assets": null,
+     "intangible_assets": null,
+     "investments_and_advances": 80213000000,
+     "other_non_current_assets": 78116000000,
+     "total_non_current_assets": 230691000000
+    },
+    "total_assets": 404548000000
+   },
+   "liabilities": {
+    "current_liabilities": {
+     "accounts_payable": 82252000000,
+     "accrued_expenses": 6994000000,
+     "short_term_debt": 11903000000,
+     "deferred_revenue": 9636000000,
+     "tax_payable": 5287000000,
+     "pensions": null,
+     "other_current_liabilities": 53843000000,
+     "total_current_liabilities": 169915000000
+    },
+    "non_current_liabilities": {
+     "long_term_provisions": null,
+     "long_term_debt": 68208000000,
+     "provision_for_risks_and_charges": null,
+     "deferred_liabilities": null,
+     "derivative_product_liabilities": null,
+     "other_non_current_liabilities": 54332000000,
+     "total_non_current_liabilities": 122540000000
+    },
+    "total_liabilities": 292455000000
+   },
+   "shareholders_equity": {
+    "common_stock": 104815000000,
+    "retained_earnings": 13700000000,
+    "other_shareholders_equity": -6422000000,
+    "total_shareholders_equity": 112093000000,
+    "additional_paid_in_capital": null,
+    "treasury_stock": null,
+    "minority_interest": null
+   }
+  },
+  {
+   "fiscal_date": "2025-09-30",
+   "year": 2026,
+   "assets": {
+    "current_assets": {
+     "cash": 28267000000,
+     "cash_equivalents": 7667000000,
+     "cash_and_cash_equivalents": 35934000000,
+     "other_short_term_investments": 18763000000,
+     "accounts_receivable": 39777000000,
+     "other_receivables": 33180000000,
+     "inventory": 5718000000,
+     "prepaid_assets": null,
+     "restricted_cash": null,
+     "assets_held_for_sale": null,
+     "hedging_assets": null,
+     "other_current_assets": 14585000000,
+     "total_current_assets": 147957000000
+    },
+    "non_current_assets": {
+     "properties": 0,
+     "land_and_improvements": 27337000000,
+     "machinery_furniture_equipment": 83420000000,
+     "construction_in_progress": null,
+     "leases": 15091000000,
+     "accumulated_depreciation": -76014000000,
+     "goodwill": 11093000000,
+     "investment_properties": null,
+     "financial_assets": null,
+     "intangible_assets": null,
+     "investments_and_advances": 77723000000,
+     "other_non_current_assets": 72634000000,
+     "total_non_current_assets": 211284000000
+    },
+    "total_assets": 359241000000
+   },
+   "liabilities": {
+    "current_liabilities": {
+     "accounts_payable": 69860000000,
+     "accrued_expenses": 8919000000,
+     "short_term_debt": 20329000000,
+     "deferred_revenue": 9055000000,
+     "tax_payable": 13016000000,
+     "pensions": null,
+     "other_current_liabilities": 44452000000,
+     "total_current_liabilities": 165631000000
+    },
+    "non_current_liabilities": {
+     "long_term_provisions": null,
+     "long_term_debt": 78328000000,
+     "provision_for_risks_and_charges": null,
+     "deferred_liabilities": null,
+     "derivative_product_liabilities": null,
+     "other_non_current_liabilities": 41549000000,
+     "total_non_current_liabilities": 119877000000
+    },
+    "total_liabilities": 285508000000
+   },
+   "shareholders_equity": {
+    "common_stock": 93568000000,
+    "retained_earnings": -14264000000,
+    "other_shareholders_equity": -5571000000,
+    "total_shareholders_equity": 73733000000,
+    "additional_paid_in_capital": null,
+    "treasury_stock": null,
+    "minority_interest": null
+   }
+  }
+ ]
+}

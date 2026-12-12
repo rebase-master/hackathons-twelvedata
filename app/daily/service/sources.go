@@ -21,6 +21,7 @@ type Source func(ctx context.Context, client *marketdata.Client, symbol string, 
 var sources = map[string]Source{
 	"price":     priceSource,
 	"indicator": indicatorSource,
+	"field":     fieldSource,
 }
 
 var excludedParams = map[string]bool{"name": true, "interval": true, "output": true}
