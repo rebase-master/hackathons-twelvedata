@@ -299,9 +299,7 @@ func TestFailedSymbolIsLoggedAndRetriedOnNextChange(t *testing.T) {
 	h := start(t, time.Hour, noon)
 	h.rule(`["ETH/USD"]`, `{"left":{"price":{}},"op":"gt","right":{"value":1}}`)
 	conn := h.server.conn(t)
-	h.eventually("both symbols subscribed", func() bool { return len(h.server.frames) >= 1 })
-	for len(h.server.frames) > 0 {
-		<-h.server.frames
+	for !strings.Contains(h.server.frame(t), "ETH/USD") {
 	}
 	h.server.push(t, conn, `{"event":"subscribe-status","status":"warning","success":[],"fails":[{"symbol":"ETH/USD"}]}`)
 	h.eventually("failure logged", func() bool { return strings.Contains(h.logs.String(), "websocket symbol failed") })

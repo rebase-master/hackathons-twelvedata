@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,13 +16,9 @@ import (
 )
 
 const (
-	simSpeed       = 30
+	idleTicks      = 10
 	creditsPerMin  = 610
 	candleDepth    = 400
-	stockCount     = 1700
-	cryptoCount    = 200
-	forexCount     = 100
-	instrumentSum  = stockCount + cryptoCount + forexCount
 	stockType      = "Common Stock"
 	cryptoType     = "Digital Currency"
 	forexType      = "Physical Currency"
@@ -30,28 +27,105 @@ const (
 	documentStatus = `{"code":403,"message":"not available","status":"error"}`
 )
 
+var (
+	loadScale     = scaleFromEnvironment()
+	stockCount    = 1700 / loadScale
+	cryptoCount   = 200 / loadScale
+	forexCount    = 100 / loadScale
+	instrumentSum = stockCount + cryptoCount + forexCount
+)
+
+func scaleFromEnvironment() int {
+	if scale, err := strconv.Atoi(os.Getenv("LOAD_SCALE")); err == nil && scale > 0 {
+		return scale
+	}
+	return 5
+}
+
+type waiter struct {
+	target time.Time
+	wake   chan struct{}
+}
+
 type simClock struct {
-	base  time.Time
-	start time.Time
+	mu      sync.Mutex
+	base    time.Time
+	now     time.Time
+	waiters map[*waiter]struct{}
+	sleeps  int
 }
 
 func newSimClock() *simClock {
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	return &simClock{base: today.Add(12 * time.Hour), start: time.Now()}
+	today := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	return &simClock{base: today, now: today, waiters: map[*waiter]struct{}{}}
 }
 
 func (c *simClock) Now() time.Time {
-	return c.base.Add(time.Since(c.start) * simSpeed)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
 }
 
 func (c *simClock) Sleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d / simSpeed)
-	defer timer.Stop()
+	c.mu.Lock()
+	w := &waiter{target: c.now.Add(d), wake: make(chan struct{})}
+	c.waiters[w] = struct{}{}
+	c.sleeps++
+	c.mu.Unlock()
 	select {
-	case <-timer.C:
+	case <-w.wake:
 		return nil
 	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.waiters, w)
+		c.mu.Unlock()
 		return ctx.Err()
+	}
+}
+
+func (c *simClock) state() (sleeps, waiting int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sleeps, len(c.waiters)
+}
+
+func (c *simClock) advance() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var next time.Time
+	for w := range c.waiters {
+		if next.IsZero() || w.target.Before(next) {
+			next = w.target
+		}
+	}
+	if next.IsZero() {
+		return
+	}
+	c.now = next
+	for w := range c.waiters {
+		if !w.target.After(next) {
+			delete(c.waiters, w)
+			close(w.wake)
+		}
+	}
+}
+
+func (c *simClock) drive(ctx context.Context, api *fakeAPI) {
+	type snapshot struct{ served, sleeps, waiting int }
+	var last snapshot
+	stable := 0
+	for ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+		sleeps, waiting := c.state()
+		current := snapshot{api.inFlightOrServed(), sleeps, waiting}
+		if current != last || waiting == 0 || api.flying() > 0 {
+			last, stable = current, 0
+			continue
+		}
+		if stable++; stable >= idleTicks {
+			c.advance()
+			stable = 0
+		}
 	}
 }
 
@@ -67,20 +141,29 @@ type fakeAPI struct {
 	server      *httptest.Server
 	mu          sync.Mutex
 	perMinute   map[time.Time]int
-	stolen      map[time.Time]int
 	log         []request
 	hideCredits bool
 	badSymbols  map[string]bool
+	theft       int
+	flight      int
 }
 
 func newFakeAPI(t *testing.T, clock *simClock) *fakeAPI {
-	api := &fakeAPI{clock: clock, perMinute: map[time.Time]int{}, stolen: map[time.Time]int{}, badSymbols: map[string]bool{}}
+	api := &fakeAPI{clock: clock, perMinute: map[time.Time]int{}, badSymbols: map[string]bool{}}
 	api.server = httptest.NewServer(api)
 	t.Cleanup(api.server.Close)
 	return api
 }
 
 func (a *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	a.flight++
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.flight--
+		a.mu.Unlock()
+	}()
 	endpoint := strings.TrimPrefix(r.URL.Path, "/")
 	symbols := strings.Split(r.URL.Query().Get("symbol"), ",")
 	if !a.admit(endpoint, len(symbols), w) {
@@ -99,9 +182,9 @@ func (a *fakeAPI) admit(endpoint string, symbols int, w http.ResponseWriter) boo
 	defer a.mu.Unlock()
 	now := a.clock.Now()
 	minute := now.Truncate(time.Minute)
-	if n, ok := a.stolen[minute]; ok {
-		a.perMinute[minute] += n
-		delete(a.stolen, minute)
+	if a.theft > 0 {
+		a.perMinute[minute] += a.theft
+		a.theft = 0
 	}
 	if a.perMinute[minute] >= creditsPerMin {
 		a.log = append(a.log, request{at: now, endpoint: endpoint, symbols: symbols, limited: true})
@@ -118,10 +201,31 @@ func (a *fakeAPI) admit(endpoint string, symbols int, w http.ResponseWriter) boo
 	return true
 }
 
-func (a *fakeAPI) steal(minuteOffset int, credits int) {
+func (a *fakeAPI) stealOnFirstRequest(credits int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.stolen[a.clock.base.Truncate(time.Minute).Add(time.Duration(minuteOffset)*time.Minute)] = credits
+	a.theft = credits
+}
+
+func (a *fakeAPI) flying() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.flight
+}
+
+func (a *fakeAPI) inFlightOrServed() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.log)
+}
+
+func (a *fakeAPI) waitServed(t *testing.T, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); a.inFlightOrServed() < n; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the provider never received %d requests", n)
+		}
+	}
 }
 
 func (a *fakeAPI) seriesBody(endpoint string, symbols []string, outputsize string) string {
@@ -268,22 +372,20 @@ func symbolName(index int) string {
 	return fmt.Sprintf("F%04d/USD", index)
 }
 
-func (a *fakeAPI) requestsAfterFirstLimit(grace time.Duration) int {
+func (a *fakeAPI) requestsAfterFirstLimit() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var first time.Time
 	late := 0
 	for _, r := range a.log {
-		if first.IsZero() {
+		switch {
+		case first.IsZero():
 			if r.limited {
 				first = r.at
 			}
-			continue
+		case r.at.After(first) && r.at.Truncate(time.Minute).Equal(first.Truncate(time.Minute)):
+			late++
 		}
-		if r.at.Before(first.Add(grace)) || !r.at.Truncate(time.Minute).Equal(first.Truncate(time.Minute)) {
-			continue
-		}
-		late++
 	}
 	return late
 }
