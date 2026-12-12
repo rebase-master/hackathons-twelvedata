@@ -156,10 +156,12 @@ func TestOperandKeys(t *testing.T) {
 		{"price", `{"price": {}}`, "price"},
 		{"field", `{"field": "earnings.earnings.0.surprise_prc"}`, "field:earnings.earnings.0.surprise_prc"},
 		{"indicator with period", `{"indicator": {"name": "rsi", "interval": "1day", "time_period": 14}}`, "indicator:rsi/1day?time_period=14"},
-		{"parameters sorted", `{"indicator": {"name": "macd", "interval": "5min", "slow_period": 26.5, "fast_period": 12, "series_type": "close", "flag": true}}`, "indicator:macd/5min?fast_period=12&flag=true&series_type=close&slow_period=26.5"},
+		{"parameters sorted", `{"indicator": {"name": "macd", "interval": "1day", "slow_period": 26.5, "fast_period": 12, "series_type": "close", "flag": true}}`, "indicator:macd/1day?fast_period=12&flag=true&series_type=close&slow_period=26.5"},
+		{"stream parameters sorted", `{"indicator": {"name": "macd", "interval": "5min", "slow_period": 26, "fast_period": 12, "series_type": "close"}}`, "indicator:macd/5min?fast_period=12&series_type=close&slow_period=26"},
 		{"multi output", `{"indicator": {"name": "macd", "interval": "1day", "output": "macd_hist"}}`, "indicator:macd/1day?output=macd_hist"},
 		{"single output free", `{"indicator": {"name": "rsi", "interval": "1day", "output": "anything"}}`, "indicator:rsi/1day?output=anything"},
-		{"no parameters", `{"indicator": {"name": "obv", "interval": "1h"}}`, "indicator:obv/1h"},
+		{"no parameters", `{"indicator": {"name": "obv", "interval": "1day"}}`, "indicator:obv/1day"},
+		{"stream defaults", `{"indicator": {"name": "rsi", "interval": "1h"}}`, "indicator:rsi/1h"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -228,6 +230,59 @@ func TestIndicatorOutput(t *testing.T) {
 	for _, tt := range tests {
 		if got := IndicatorOutput(tt.params); got != tt.want {
 			t.Errorf("%v: got %q, want %q", tt.params, got, tt.want)
+		}
+	}
+}
+
+func TestStreamIndicatorValidation(t *testing.T) {
+	const prefix = "condition.left.indicator."
+	tests := []struct{ name, indicator, want string }{
+		{"unknown name", `{"name": "adx", "interval": "5min"}`, prefix + `name: "adx" is not available on stream intervals; stream indicators: sma, ema, rsi, macd, bbands, roc (or use interval 1day for any API indicator)`},
+		{"unknown parameter", `{"name": "rsi", "interval": "1min", "fast_period": 3}`, prefix + `fast_period: not a parameter of rsi on stream intervals; allowed: time_period, series_type, output`},
+		{"period zero", `{"name": "rsi", "interval": "1min", "time_period": 0}`, prefix + `time_period: received 0; send an integer from 2 to 200`},
+		{"period too large", `{"name": "sma", "interval": "1h", "time_period": 201}`, prefix + `time_period: received 201; send an integer from 2 to 200`},
+		{"period fraction", `{"name": "ema", "interval": "1h", "time_period": 2.5}`, prefix + `time_period: received 2.5; send an integer from 2 to 200`},
+		{"roc period one is fine but zero is not", `{"name": "roc", "interval": "1h", "time_period": 0}`, prefix + `time_period: received 0; send an integer from 1 to 200`},
+		{"series type", `{"name": "sma", "interval": "5min", "series_type": "hl2"}`, prefix + `series_type: received "hl2" (string); allowed: open, high, low, close`},
+		{"ma type", `{"name": "bbands", "interval": "5min", "ma_type": "EMA"}`, prefix + `ma_type: received "EMA" (string); only SMA is supported on stream intervals`},
+		{"sd", `{"name": "bbands", "interval": "5min", "sd": -1}`, prefix + `sd: received -1; send a number greater than 0 and at most 10`},
+		{"fast not below slow", `{"name": "macd", "interval": "5min", "fast_period": 26, "slow_period": 12}`, prefix + `fast_period: received 26 with slow_period 12; fast_period must be less than slow_period`},
+		{"fast not below default slow", `{"name": "macd", "interval": "5min", "fast_period": 30}`, prefix + `fast_period: received 30 with slow_period 26; fast_period must be less than slow_period`},
+		{"output", `{"name": "macd", "interval": "5min", "output": "signal"}`, prefix + `output: unknown output "signal" for macd; allowed: macd, macd_signal, macd_hist (default macd)`},
+		{"single output", `{"name": "rsi", "interval": "5min", "output": "x"}`, prefix + `output: unknown output "x" for rsi; allowed: rsi (default rsi)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseRule([]byte(body(`["EVAL:A"]`, ind(tt.indicator))))
+			var invalidErr *InvalidError
+			if !errors.As(err, &invalidErr) || invalidErr.Reason != tt.want {
+				t.Fatalf("got %v\nwant %s", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamIndicatorsAreAccepted(t *testing.T) {
+	for _, indicator := range []string{
+		`{"name": "rsi", "interval": "5min"}`,
+		`{"name": "roc", "interval": "1min", "time_period": 1}`,
+		`{"name": "macd", "interval": "1h", "fast_period": 5, "slow_period": 10, "signal_period": 1, "output": "macd_hist", "series_type": "high"}`,
+		`{"name": "bbands", "interval": "5min", "sd": 2.5, "ma_type": "sma", "output": "lower_band"}`,
+		`{"name": "sma", "interval": "1h", "time_period": 200}`,
+	} {
+		if _, err := ParseRule([]byte(body(`["EVAL:A"]`, ind(indicator)))); err != nil {
+			t.Errorf("%s: %v", indicator, err)
+		}
+	}
+}
+
+func TestDailyIndicatorsStayPassThrough(t *testing.T) {
+	for _, indicator := range []string{
+		`{"name": "adx", "interval": "1day", "time_period": 14}`,
+		`{"name": "rsi", "interval": "1day", "time_period": 1, "whatever": "x"}`,
+	} {
+		if _, err := ParseRule([]byte(body(`["AAPL"]`, ind(indicator)))); err != nil {
+			t.Errorf("%s: %v", indicator, err)
 		}
 	}
 }

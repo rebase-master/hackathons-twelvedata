@@ -686,7 +686,7 @@
           "name",
           "interval"
         ],
-        "description": "Any Twelve Data indicator with its parameters. Computed on closed candles. Further properties are indicator parameters (numbers, strings or booleans), for example time_period. symbol, apikey, outputsize, timezone and format are reserved.",
+        "description": "On interval 1day any Twelve Data indicator with its parameters is accepted and read from the API. On 1min, 5min and 1h the engine builds candles from ticks and computes sma, ema, rsi, macd, bbands and roc itself on closed candles; the value is undefined (the comparison is false) until enough candles exist. Stream parameters: time_period (integer 2 to 200, roc 1 to 200, defaults sma 9, ema 9, rsi 14, bbands 20, roc 9), series_type (open, high, low or close, default close), macd: fast_period 12, slow_period 26 (fast must be less than slow), signal_period 9 (1 to 200); bbands: sd (greater than 0, at most 10, default 2), ma_type (only SMA). Other parameters are rejected on stream intervals. symbol, apikey, outputsize, timezone and format are reserved.",
         "properties": {
           "name": {
             "type": "string",
