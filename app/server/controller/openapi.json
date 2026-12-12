@@ -351,11 +351,6 @@
         "operationId": "feedTicks",
         "summary": "Feed ticks for EVAL: symbols",
         "description": "Ticks go through the same pipeline as live ticks. Ticks of one symbol must be in timestamp order. The request is all or nothing. The response is sent after every tick was checked and its alerts were saved.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -414,16 +409,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "Missing or invalid bearer token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           }
         }
       }
@@ -468,12 +453,6 @@
     }
   },
   "components": {
-    "securitySchemes": {
-      "bearerAuth": {
-        "type": "http",
-        "scheme": "bearer"
-      }
-    },
     "schemas": {
       "Error": {
         "type": "object",

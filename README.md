@@ -70,7 +70,7 @@ We use `POST /eval/ticks` to check stream rules against a reference exactly, on 
 - Ticks for one symbol come in timestamp order. An out-of-order tick returns `400` with a reason.
 - Respond `200 {"accepted": N}` only after every tick in the request has been checked against rules and its alerts are saved, so we can read `/alerts` right away.
 - State for `EVAL:` symbols survives a restart like everything else.
-- We send `Authorization: Bearer <token>` with a token we give you in the morning. Without it, the endpoint returns `401`.
+- The endpoint is public: deploy it without authentication, we call it with no token or headers beyond `Content-Type: application/json`.
 
 Eval ticks don't replace the live stream: level 2 still needs prices from WebSocket.
 
@@ -86,7 +86,7 @@ Our checks parse exactly these shapes. Times are RFC 3339 in UTC, for example `2
 
 A request is all or nothing: on `400` no tick from it is applied.
 
-Any `400` or `401`:
+Any `400`:
 
 ```json
 {"error": "ticks[3]: EVAL:A timestamp 2026-12-12T15:00:00.100Z is before the previous tick"}

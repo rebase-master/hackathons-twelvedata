@@ -17,7 +17,7 @@ app/alerts/repository           firing_state and alerts tables
 app/alerts/controller           GET /users/:user_id/alerts
 app/stream/service              Ingest: the one tick pipeline (order check, evaluation, stream_state) used by WebSocket and /eval/ticks
 app/stream/repository           stream_state table
-app/stream/controller           POST /eval/ticks with bearer auth
+app/stream/controller           POST /eval/ticks (public, no authentication)
 app/stream/worker               Twelve Data WebSocket client: subscribe, heartbeat, reconnect, forward ticks to Ingest
 app/marketdata/service          Twelve Data REST client: limiter (610/min), response cache, in-flight sharing, 429 handling
 app/daily/service               daily data sources registry, Days (closed candles + operand values), Backtest
@@ -41,7 +41,7 @@ marketdata/service → standard library only
 
 Errors crossing layers: `rules/service.InvalidError{Reason string}` (any 400; also used by stream and daily services) and `rules/service.ErrNotFound` (404). Controllers map them with `errors.As`/`errors.Is`; anything else is `500 {"error":"internal error"}` and is logged with slog.
 
-Configuration (env, read only in `cmd/serve.go`): `TWELVEDATA_API_KEY` (required), `EVAL_TOKEN` (required; empty means every `/eval/ticks` call is 401), `DB_PATH` (default `data/engine.db`; Fly sets `/data/engine.db` on the volume), `PORT` (default `8080`), `WEBSOCKET` (the WebSocket worker starts only when it is exactly `on`; `fly.toml` sets `WEBSOCKET = "on"` in `[env]`, local runs leave it unset, §8). Base URLs `https://api.twelvedata.com` and `wss://ws.twelvedata.com/v1/quotes/price` are constants in `cmd/serve.go` passed to constructors, so tests pass `httptest` URLs.
+Configuration (env, read only in `cmd/serve.go`): `TWELVEDATA_API_KEY` (required), `DB_PATH` (default `data/engine.db`; Fly sets `/data/engine.db` on the volume), `PORT` (default `8080`), `WEBSOCKET` (the WebSocket worker starts only when it is exactly `on`; `fly.toml` sets `WEBSOCKET = "on"` in `[env]`, local runs leave it unset, §8). Base URLs `https://api.twelvedata.com` and `wss://ws.twelvedata.com/v1/quotes/price` are constants in `cmd/serve.go` passed to constructors, so tests pass `httptest` URLs.
 
 ## 2. Storage
 
@@ -285,7 +285,7 @@ Always on daily closed candles, for any rule whose operands are Any or Daily. Fo
 
 ## 6. Validation and error messages
 
-Every 400/401/404 body is exactly `{"error": "<reason>"}`. Reason format: `<path>: <what is wrong>; <what is allowed or an example>`. Paths use JSON notation from the request root. Validation stops at the first error, walking the body in document order (name, symbols, condition depth-first, left before op before right).
+Every 400/404 body is exactly `{"error": "<reason>"}`. Reason format: `<path>: <what is wrong>; <what is allowed or an example>`. Paths use JSON notation from the request root. Validation stops at the first error, walking the body in document order (name, symbols, condition depth-first, left before op before right).
 
 `POST /users/{user_id}/rules`:
 
@@ -327,7 +327,6 @@ Other endpoints:
 | `since` not RFC 3339 | 400 | `since: received "<value>"; send an RFC 3339 time such as 2026-12-12T15:00:00Z` |
 | `days` not an integer 1–365 | 400 | `days: received "<value>"; send an integer from 1 to 365` |
 | backtest of a rule with a stream-interval indicator | 400 | `condition.all[1].left: indicator rsi 5min is a stream interval; backtest evaluates daily candles only, so use interval 1day` |
-| `/eval/ticks` without a valid bearer token | 401 | `authorization: missing or invalid bearer token; send Authorization: Bearer <token>` |
 | ticks body broken / not an object / `ticks` not an array | 400 | `body: ...; send {"ticks": [{"symbol": "EVAL:A", "price": 1.0849, "timestamp": "2026-12-12T15:00:00.120Z"}]}` |
 | tick symbol missing or not `EVAL:` | 400 | `ticks[0].symbol: received "BTC/USD"; /eval/ticks accepts only symbols starting with "EVAL:"` |
 | tick price missing / not a finite number | 400 | `ticks[0].price: received <value>; send a number, e.g. 1.0849` |
@@ -348,11 +347,11 @@ All responses are JSON. Times are RFC 3339 UTC with milliseconds (`2026-12-12T15
 | `DELETE /users/{user_id}/rules/{rule_id}` | `204` (no body); deletes the rule and its firing state, keeps its alerts | 400, 404 |
 | `GET /users/{user_id}/alerts?since=` | `200 {"alerts": [{"alert_id", "rule_id", "symbol", "triggered_at", "detected_at", "values"}]}`, `detected_at >= since`, ordered by `detected_at, alert_id`, at most 10000; `since` optional | 400 |
 | `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` | `200 {"alerts": [{"symbol", "triggered_at": "YYYY-MM-DD", "values"}]}`; `days` default 30 | 400, 404, 502 `{"error": "upstream: <message>"}` when Twelve Data fails |
-| `POST /eval/ticks` | `200 {"accepted": N}` after commit | 400, 401 |
+| `POST /eval/ticks` | `200 {"accepted": N}` after commit; public, no authentication (an `Authorization` header is ignored) | 400 |
 | `GET /healthz` | `200 {"status": "ok"}` | — |
 | `GET /openapi.json` | `200` OpenAPI 3.1 document (embedded file) describing every endpoint, the rule schema (operands, operators, intervals) and the error shape | — |
 
-Middleware chain in `server/controller.New`: `gin.New()`, then a recovery middleware that logs the panic with slog and answers `500 {"error":"internal error"}`, then a slog request logger (method, path, status, duration). The bearer check is a middleware on the `/eval` group only and compares with `crypto/subtle.ConstantTimeCompare`. `gin.SetMode(gin.ReleaseMode)` in `serve`.
+Middleware chain in `server/controller.New`: `gin.New()`, then a recovery middleware that logs the panic with slog and answers `500 {"error":"internal error"}`, then a slog request logger (method, path, status, duration). `gin.SetMode(gin.ReleaseMode)` in `serve`.
 
 ## 8. Stream pipeline
 
@@ -440,7 +439,7 @@ Done on `main`: condition core (`app/rules/service/{registry,condition,evaluate}
 **Level 2: stream (remaining)**
 
 4. Firing and alerts, with the counter: `app/alerts/repository/alerts.go` (firing_state get/upsert including `fired`, alert insert with `firing`, list since), `app/alerts/repository/alerts_test.go` (second insert of the same (rule, symbol, firing) fails), `app/alerts/service/process.go`, `app/alerts/service/process_test.go` (fires once and `fired` becomes 1; re-arm fires again with `firing` 2; event at or before `last_at` changes nothing; mode filter; daily seed; a failing alert insert rolls back the state), `app/alerts/controller/alerts.go` (GET alerts, `since`, wired in `cmd/serve.go`).
-5. Tick pipeline: `app/stream/repository/state.go`, `app/stream/service/ingest.go` (Ingest, Last), `app/stream/service/ingest_test.go` (all-or-nothing on out-of-order, equal timestamps accepted, alerts committed before return, replaying a committed batch adds no alert), `app/stream/controller/ticks.go` (auth, decode, validation, `{"accepted": N}`), `app/stream/controller/ticks_test.go` (401, every tick 400, alerts readable right after 200).
+5. Tick pipeline: `app/stream/repository/state.go`, `app/stream/service/ingest.go` (Ingest, Last), `app/stream/service/ingest_test.go` (all-or-nothing on out-of-order, equal timestamps accepted, alerts committed before return, replaying a committed batch adds no alert), `app/stream/controller/ticks.go` (decode, validation, `{"accepted": N}`), `app/stream/controller/ticks_test.go` (no token needed, every tick 400, alerts readable right after 200).
 6. WebSocket worker: `app/stream/worker/clock.go` (the clamp of §8 as a pure function), `app/stream/worker/clock_test.go` (inside the minute, before it, after it, equal and earlier receive times, seeding from `Last`), `app/stream/worker/websocket.go`, `app/stream/worker/websocket_test.go` (`httptest` server using `websocket.Accept`: `X-TD-APIKEY` header, subscribes on connect in one frame, subscribes a new symbol, never sends `EVAL:`, handles `fails`, reconnects and resubscribes, forwards prices), plus the `WEBSOCKET=on` switch in `cmd/serve.go` and `fly.toml`.
 
 **Level 3: restart**
