@@ -1,6 +1,9 @@
 package service
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 var smaSpec = Spec{
 	Name: "sma", Outputs: []string{"sma"},
@@ -28,7 +31,7 @@ var macdSpec = Spec{
 	},
 	Relation: func(p map[string]string) (string, string) {
 		if intParam(p, "fast_period") >= intParam(p, "slow_period") {
-			return "fast_period", "fast_period must be less than slow_period"
+			return "fast_period", fmt.Sprintf("received %s with slow_period %s; fast_period must be less than slow_period", p["fast_period"], p["slow_period"])
 		}
 		return "", ""
 	},

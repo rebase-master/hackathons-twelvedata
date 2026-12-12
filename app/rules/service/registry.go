@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	indicators "github.com/rebase-master/hackathons-twelvedata/app/indicators/service"
 )
 
 type Mode int
@@ -84,16 +86,16 @@ var intervals = []struct {
 	{"1day", ModeDaily},
 }
 
-var indicatorOutputs = map[string][]string{
-	"macd":   {"macd", "macd_signal", "macd_hist"},
-	"bbands": {"upper_band", "middle_band", "lower_band"},
+func multiOutputs(name string) ([]string, bool) {
+	spec, ok := indicators.Lookup(name)
+	return spec.Outputs, ok && len(spec.Outputs) > 1
 }
 
 func IndicatorOutput(params map[string]string) string {
 	if output := params["output"]; output != "" {
 		return output
 	}
-	if outputs, ok := indicatorOutputs[params["name"]]; ok {
+	if outputs, ok := multiOutputs(params["name"]); ok {
 		return outputs[0]
 	}
 	return params["name"]
@@ -170,9 +172,16 @@ func parseIndicator(path string, raw json.RawMessage) (Operand, error) {
 	if err != nil {
 		return Operand{}, err
 	}
-	params := map[string]string{"name": name, "interval": interval}
-	pairs, err := parseParams(p, fields, params)
+	spec, err := streamSpec(p, name, mode)
 	if err != nil {
+		return Operand{}, err
+	}
+	params := map[string]string{"name": name, "interval": interval}
+	pairs, err := parseParams(p, fields, params, spec)
+	if err != nil {
+		return Operand{}, err
+	}
+	if err := checkRelation(p, spec, params); err != nil {
 		return Operand{}, err
 	}
 	key := "indicator:" + name + "/" + interval
@@ -183,6 +192,27 @@ func parseIndicator(path string, raw json.RawMessage) (Operand, error) {
 		Kind: "indicator", Key: key, Mode: mode, Source: "indicator",
 		Params: params, Label: "indicator " + name + " " + interval,
 	}, nil
+}
+
+func streamSpec(path, name string, mode Mode) (*indicators.Spec, error) {
+	if mode != ModeStream {
+		return nil, nil
+	}
+	spec, ok := indicators.Lookup(name)
+	if !ok {
+		return nil, invalid("%s.name: %q is not available on stream intervals; stream indicators: %s (or use interval 1day for any API indicator)", path, name, indicators.Names())
+	}
+	return &spec, nil
+}
+
+func checkRelation(path string, spec *indicators.Spec, params map[string]string) error {
+	if spec == nil || spec.Relation == nil {
+		return nil
+	}
+	if param, detail := spec.Relation(spec.Filled(params)); param != "" {
+		return invalid("%s.%s: %s", path, param, detail)
+	}
+	return nil
 }
 
 func parseInterval(path string, raw json.RawMessage) (string, Mode, error) {
@@ -199,7 +229,7 @@ func parseInterval(path string, raw json.RawMessage) (string, Mode, error) {
 	return "", ModeAny, invalid("%s.interval: %s; allowed: %s", path, what, allowedIntervals)
 }
 
-func parseParams(path string, fields map[string]json.RawMessage, params map[string]string) ([]string, error) {
+func parseParams(path string, fields map[string]json.RawMessage, params map[string]string, spec *indicators.Spec) ([]string, error) {
 	keys := make([]string, 0, len(fields))
 	for k := range fields {
 		if k != "name" && k != "interval" {
@@ -218,7 +248,7 @@ func parseParams(path string, fields map[string]json.RawMessage, params map[stri
 		if !ok || !identifierRe.MatchString(k) {
 			return nil, invalid("%s.%s: received %s; indicator parameters are numbers, strings or booleans", path, k, received(fields[k]))
 		}
-		if err := checkOutput(path, params["name"], k, value); err != nil {
+		if err := checkParam(path, spec, params["name"], k, value, fields[k]); err != nil {
 			return nil, err
 		}
 		params[k] = value
@@ -243,11 +273,32 @@ func paramValue(raw json.RawMessage) (string, bool) {
 	return "", false
 }
 
-func checkOutput(path, indicator, key, value string) error {
-	outputs, multi := indicatorOutputs[indicator]
+func checkParam(path string, spec *indicators.Spec, indicator, key, value string, raw json.RawMessage) error {
+	if spec == nil {
+		return checkDailyOutput(path, indicator, key, value)
+	}
+	if key == "output" {
+		return checkOutputIn(path, indicator, value, spec.Outputs)
+	}
+	param, ok := spec.Param(key)
+	if !ok {
+		return invalid("%s.%s: not a parameter of %s on stream intervals; allowed: %s", path, key, indicator, spec.ParamNames())
+	}
+	if err := param.Check(value); err != nil {
+		return invalid("%s.%s: received %s; %s", path, key, received(raw), err)
+	}
+	return nil
+}
+
+func checkDailyOutput(path, indicator, key, value string) error {
+	outputs, multi := multiOutputs(indicator)
 	if key != "output" || !multi {
 		return nil
 	}
+	return checkOutputIn(path, indicator, value, outputs)
+}
+
+func checkOutputIn(path, indicator, value string, outputs []string) error {
 	for _, o := range outputs {
 		if o == value {
 			return nil

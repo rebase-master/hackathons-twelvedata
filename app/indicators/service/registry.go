@@ -24,7 +24,7 @@ type Spec struct {
 	Name     string
 	Params   []Param
 	Outputs  []string
-	Relation func(p map[string]string) (param, reason string)
+	Relation func(p map[string]string) (param, detail string)
 	New      func(p map[string]string) Indicator
 }
 
