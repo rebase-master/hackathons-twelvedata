@@ -54,11 +54,11 @@ func (r *Rules) Delete(ctx context.Context, userID, ruleID string) (bool, error)
 }
 
 func (r *Rules) ListByUser(ctx context.Context, userID string) ([]Record, error) {
-	return r.query(ctx, `SELECT `+columns+` FROM rules WHERE user_id = ? ORDER BY created_at, rule_id`, userID)
+	return r.query(ctx, `SELECT `+columns+` FROM rules WHERE user_id = ? ORDER BY created_at, rowid`, userID)
 }
 
 func (r *Rules) All(ctx context.Context) ([]Record, error) {
-	return r.query(ctx, `SELECT `+columns+` FROM rules ORDER BY created_at, rule_id`)
+	return r.query(ctx, `SELECT `+columns+` FROM rules ORDER BY created_at, rowid`)
 }
 
 func (r *Rules) query(ctx context.Context, query string, args ...any) ([]Record, error) {
