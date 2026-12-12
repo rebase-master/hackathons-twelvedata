@@ -43,3 +43,14 @@ CREATE TABLE IF NOT EXISTS candle_state (
     state    TEXT NOT NULL,
     PRIMARY KEY (symbol, interval)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS candles (
+    symbol   TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    start    TEXT NOT NULL,
+    open     REAL NOT NULL,
+    high     REAL NOT NULL,
+    low      REAL NOT NULL,
+    close    REAL NOT NULL,
+    PRIMARY KEY (symbol, interval, start)
+) WITHOUT ROWID;
