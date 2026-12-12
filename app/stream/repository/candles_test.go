@@ -103,3 +103,21 @@ func TestOpenCandleRoundTrip(t *testing.T) {
 		return nil
 	})
 }
+
+func TestClosedAtReturnsOnlyTheCandleOfThatStart(t *testing.T) {
+	repo, store := newCandles(t)
+	want := candle(0, 1)
+	inTx(t, store, func(ctx context.Context, tx *sql.Tx) error {
+		if err := repo.SaveClosed(ctx, tx, "A", "1min", want); err != nil {
+			return err
+		}
+		got, found, err := repo.ClosedAt(ctx, tx, "A", "1min", want.Start)
+		if err != nil || !found || got != want {
+			t.Fatalf("got %+v %v %v", got, found, err)
+		}
+		if _, found, err := repo.ClosedAt(ctx, tx, "A", "1min", want.Start.Add(time.Minute)); found || err != nil {
+			t.Fatalf("found %v err %v", found, err)
+		}
+		return nil
+	})
+}

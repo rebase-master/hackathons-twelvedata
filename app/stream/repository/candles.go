@@ -27,6 +27,17 @@ func (r *Candles) SaveClosed(ctx context.Context, tx *sql.Tx, symbol, interval s
 	return err
 }
 
+func (r *Candles) ClosedAt(ctx context.Context, tx *sql.Tx, symbol, interval string, start time.Time) (Candle, bool, error) {
+	c := Candle{Start: start}
+	err := tx.QueryRowContext(ctx,
+		`SELECT open, high, low, close FROM candles WHERE symbol = ? AND interval = ? AND start = ?`,
+		symbol, interval, start.UTC().Format(database.TimeLayout)).Scan(&c.Open, &c.High, &c.Low, &c.Close)
+	if err == sql.ErrNoRows {
+		return Candle{}, false, nil
+	}
+	return c, err == nil, err
+}
+
 func (r *Candles) Prune(ctx context.Context, tx *sql.Tx, symbol, interval string, before time.Time) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM candles WHERE symbol = ? AND interval = ? AND start < ?`,
 		symbol, interval, before.UTC().Format(database.TimeLayout))
