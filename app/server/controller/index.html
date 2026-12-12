@@ -96,18 +96,18 @@ button {
 }
 button:hover:not(:disabled) { background: rgba(79, 140, 255, .22); }
 button:disabled { opacity: .5; cursor: default; }
-button.primary { background: var(--accent); color: #fff; font-weight: 600; }
+button.primary { background: var(--accent); color: var(--bg); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.15); }
 button.small { height: 30px; padding: 0 12px; font-size: 13px; }
 button.danger { background: transparent; color: var(--down); }
 button.danger:hover:not(:disabled) { background: var(--down-tint); }
-button.danger.solid { background: var(--down); color: #fff; }
+button.danger.solid { background: var(--down); color: var(--bg); }
 button.danger.solid:hover:not(:disabled) { background: var(--down); filter: brightness(1.15); }
 
 .templates { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 20px; }
 .templates .lead { color: var(--muted); font-size: 13px; margin-right: 4px; }
 .pill { border-radius: 999px; }
-button.pill.selected, button.pill[aria-pressed=true] { background: var(--accent); color: #fff; }
+button.pill.selected, button.pill[aria-pressed=true] { background: var(--accent); color: var(--bg); }
 button.pill.selected:hover:not(:disabled) { background: var(--accent); filter: brightness(1.15); }
 
 .chips-box {
@@ -182,7 +182,7 @@ details.json pre { margin: 8px 0 0; padding: 12px; background: var(--bg); border
 .feed-tools select { max-width: 190px; }
 .unseen { margin-left: auto; font-size: 12px; text-transform: none; letter-spacing: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
 .count { display: inline-block; min-width: 24px; text-align: center; padding: 0 8px; border-radius: 999px; background: var(--raised); color: var(--muted); font: 600 12px/20px var(--mono); }
-.count.has { background: var(--down); color: #fff; }
+.count.has { background: var(--down); color: var(--bg); }
 #feed { list-style: none; margin: 0; padding: 0; height: min(68vh, 760px); overflow-y: auto; }
 @media (max-width: 960px) { #feed { height: 420px; } }
 .alert { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg); margin-bottom: 8px; }
