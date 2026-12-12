@@ -18,11 +18,15 @@ import (
 
 	alertscontroller "github.com/rebase-master/hackathons-twelvedata/app/alerts/controller"
 	alertsrepository "github.com/rebase-master/hackathons-twelvedata/app/alerts/repository"
+	alerts "github.com/rebase-master/hackathons-twelvedata/app/alerts/service"
 	database "github.com/rebase-master/hackathons-twelvedata/app/database/repository"
 	rulescontroller "github.com/rebase-master/hackathons-twelvedata/app/rules/controller"
 	rulesrepository "github.com/rebase-master/hackathons-twelvedata/app/rules/repository"
 	rules "github.com/rebase-master/hackathons-twelvedata/app/rules/service"
 	server "github.com/rebase-master/hackathons-twelvedata/app/server/controller"
+	streamcontroller "github.com/rebase-master/hackathons-twelvedata/app/stream/controller"
+	streamrepository "github.com/rebase-master/hackathons-twelvedata/app/stream/repository"
+	stream "github.com/rebase-master/hackathons-twelvedata/app/stream/service"
 )
 
 const (
@@ -43,16 +47,24 @@ func init() {
 			if err != nil {
 				return err
 			}
-			return run(ctx, logger, listener, envOr("DB_PATH", defaultDBPath))
+			return run(ctx, logger, listener, settings{
+				DBPath:    envOr("DB_PATH", defaultDBPath),
+				EvalToken: os.Getenv("EVAL_TOKEN"),
+			})
 		},
 	})
 }
 
-func run(ctx context.Context, logger *slog.Logger, listener net.Listener, dbPath string) error {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+type settings struct {
+	DBPath    string
+	EvalToken string
+}
+
+func run(ctx context.Context, logger *slog.Logger, listener net.Listener, cfg settings) error {
+	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
 		return err
 	}
-	store, err := database.Open(dbPath)
+	store, err := database.Open(cfg.DBPath)
 	if err != nil {
 		return err
 	}
@@ -62,17 +74,23 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, dbPath
 	if err != nil {
 		return err
 	}
+	alertsRepo := alertsrepository.NewAlerts(store)
+	ingest, err := stream.New(ctx, store, rulesService, alerts.New(alertsRepo), streamrepository.NewState(store))
+	if err != nil {
+		return err
+	}
 	gin.SetMode(gin.ReleaseMode)
 	srv := &http.Server{
 		Handler: server.New(logger,
 			rulescontroller.New(rulesService).Register,
-			alertscontroller.New(alertsrepository.NewAlerts(store)).Register),
+			alertscontroller.New(alertsRepo).Register,
+			streamcontroller.New(ingest, cfg.EvalToken).Register),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(listener) }()
-	logger.Info("listening", "addr", listener.Addr().String(), "db", dbPath)
+	logger.Info("listening", "addr", listener.Addr().String(), "db", cfg.DBPath)
 
 	select {
 	case err := <-failed:

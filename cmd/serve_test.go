@@ -30,7 +30,9 @@ func TestRunServesAndShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	go func() { done <- run(ctx, logger, listener, filepath.Join(t.TempDir(), "nested", "engine.db")) }()
+	go func() {
+		done <- run(ctx, logger, listener, settings{DBPath: filepath.Join(t.TempDir(), "nested", "engine.db")})
+	}()
 
 	resp, err := http.Get("http://" + listener.Addr().String() + "/healthz")
 	if err != nil {
