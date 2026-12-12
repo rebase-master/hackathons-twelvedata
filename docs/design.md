@@ -187,7 +187,7 @@ func (s *Service) Process(ctx context.Context, tx *sql.Tx, ev Event, rs []rules.
 Callers: `stream/service.Ingest` (WebSocket and `/eval/ticks`, `Daily=false`) and `daily/worker` (`Daily=true`). `rs` is `index.Rules(ev.Symbol)`; Process keeps rules whose mode matches the event (`stream` rules for ticks, `daily` rules for candles). For each kept rule, inside `tx`:
 
 1. `SELECT last_true, prev, last_at, fired FROM firing_state WHERE rule_id=? AND symbol=?`.
-2. Skip the rule if the row exists and `ev.At <= last_at`: a tick or candle at or before the last evaluated one is never evaluated again. (Live ticks are strictly increasing per symbol by construction, §8; a second `EVAL:` tick with exactly the timestamp of the previous one is accepted by Ingest but evaluates nothing.)
+2. Skip the rule if `ev.Daily` and the row exists and `ev.At <= last_at`: a daily candle at or before the last evaluated one is never evaluated again. Tick events are never skipped: Ingest rejects a tick strictly older than the previous tick of its symbol, and a tick with exactly the previous timestamp is accepted and evaluated like any other.
 3. Starting state: the row if present (`fired` from it); else `Seed(ev.Seed)` when `ev.Daily && ev.Seed != nil`; else `State{}`; `fired = 0` without a row.
 4. `next, isFiring, used := rule.Condition.Evaluate(start, ev.Values)`.
 5. If `isFiring`: `fired = fired + 1` and `INSERT INTO alerts (rule_id, user_id, symbol, triggered_at, detected_at, vals, firing) VALUES (..., fired)` with `triggered_at = ev.At`, `detected_at = time.Now()`. The insert has no `ON CONFLICT`: the counter makes a conflict impossible unless state was lost, so a `UNIQUE (rule_id, symbol, firing)` violation is returned as an error and rolls the whole transaction back.
@@ -386,7 +386,7 @@ The WebSocket `timestamp` is unix seconds floored to the minute (one value for e
 2. `At = c` if `c > p`, else `At = p + 1ms`, where `p` is the previous `At` of the symbol: the worker's own last forwarded `At`, or `ingest.Last(symbol)` before the first tick of the symbol in this process.
 3. `Bucket = M`.
 
-So `At` is strictly increasing per symbol by at least 1 ms, a live tick never fails the ordering check (no live batch is ever rejected), and a tick after a reconnect or restart is still later than anything stored (step 2 uses the stored `last_ts`). Step 2 may move `At` past `M + 60s` when many ticks of one minute arrive late; ordering wins over the minute bound, and the candle still comes from `Bucket`. Because Process re-evaluates nothing at or before `last_at` (§3), strictly increasing live times are also what guarantee that every live tick is evaluated.
+So `At` is strictly increasing per symbol by at least 1 ms, a live tick never fails the ordering check (no live batch is ever rejected), and a tick after a reconnect or restart is still later than anything stored (step 2 uses the stored `last_ts`). Step 2 may move `At` past `M + 60s` when many ticks of one minute arrive late; ordering wins over the minute bound, and the candle still comes from `Bucket`. Strictly increasing live times keep every live tick in order and distinct in `triggered_at`.
 
 ### WebSocket worker (`app/stream/worker`)
 
