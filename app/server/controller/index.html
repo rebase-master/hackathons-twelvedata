@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alert Engine</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #151b25;
+  --panel-2: #1b2331;
+  --line: #28334a;
+  --text: #e8ecf4;
+  --muted: #a1abc0;
+  --accent: #5aa9ff;
+  --accent-ink: #06182e;
+  --good: #3ddc97;
+  --warn: #f5b94a;
+  --bad: #ff7b7b;
+  --radius: 8px;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+header.top {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+  padding: 10px 20px; background: #0a0e14; border-bottom: 1px solid var(--line);
+}
+header.top h1 { margin: 0; font-size: 16px; letter-spacing: .02em; }
+.user-field { display: flex; align-items: center; gap: 8px; }
+.user-field input { width: 190px; }
+.status { margin-left: auto; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px; }
+.status .dot {
+  display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--muted); margin-right: 6px;
+}
+.status .dot.ok { background: var(--good); }
+.status .dot.down { background: var(--bad); }
+.status .updated { min-width: 138px; }
+
+#banner {
+  margin: 12px 20px 0; padding: 9px 12px; border: 1px solid #6b4a12;
+  background: #2a2010; color: #ffd98f; border-radius: var(--radius);
+}
+#banner[hidden] { display: none; }
+
+main {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 20px; padding: 20px; align-items: start;
+}
+.col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+@media (max-width: 960px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .status { margin-left: 0; width: 100%; }
+}
+
+section.card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 16px;
+}
+section.card > h2 {
+  margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .08em;
+  display: flex; align-items: center; gap: 10px;
+}
+.hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+
+input[type=text], input[type=number], select {
+  background: #0f141d; border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 9px; min-height: 34px; max-width: 100%;
+}
+input:hover, select:hover { border-color: #3a4a6a; }
+input[type=number] { width: 100px; }
+label.mini { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+label.field input { font-size: 14px; color: var(--text); }
+
+button {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 11px; min-height: 34px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #4a5d85; background: #212c40; }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: #7bbcff; border-color: #7bbcff; }
+button.danger { color: var(--bad); }
+button.danger.solid { background: #5a1f24; color: #ffd6d6; border-color: #8a2f36; }
+button.small { min-height: 28px; padding: 2px 9px; font-size: 13px; }
+button.ghost { background: transparent; }
+
+.templates { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.templates .lead { color: var(--muted); font-size: 13px; margin-right: 4px; }
+
+.chips-box {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  background: #0f141d; border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px;
+}
+.chips-box:focus-within { border-color: var(--accent); }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #1e2b44; border: 1px solid #34486f; border-radius: 999px;
+  padding: 1px 4px 1px 10px; font-size: 13px;
+}
+.chip button { min-height: 22px; width: 22px; padding: 0; border: 0; background: transparent; border-radius: 50%; line-height: 1; }
+.chips-box input { flex: 1; min-width: 120px; border: 0; background: transparent; min-height: 28px; padding: 2px 4px; }
+.suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+.suggest button { min-height: 24px; padding: 0 8px; font-size: 12px; border-radius: 999px; background: transparent; }
+
+.builder-label { margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
+.group {
+  border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 6px; padding: 10px; background: rgba(255,255,255,.015);
+}
+.group .group { margin-top: 0; background: rgba(255,255,255,.025); border-left-color: var(--warn); }
+.group-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.group-head .spacer { flex: 1; }
+.children { display: flex; flex-direction: column; gap: 8px; }
+.leaf {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start;
+  background: #111823; border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+}
+.leaf .op-select { align-self: flex-start; }
+.operand { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; padding: 0; }
+.leaf-remove { margin-left: auto; }
+.empty-group { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+
+.mode-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+.badge {
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  border: 1px solid; white-space: nowrap;
+}
+.badge.stream { color: #8fd0ff; border-color: #2c5a82; background: #112638; }
+.badge.daily { color: #ffd58a; border-color: #6f5320; background: #2a2110; }
+.badge.mixed { color: var(--bad); border-color: #7a2d33; background: #2a1215; }
+.summary {
+  margin: 10px 0 0; padding: 10px 12px; background: #0f141d; border: 1px solid var(--line);
+  border-radius: 6px; font-size: 14px; overflow-wrap: anywhere;
+}
+details.json { margin-top: 10px; }
+details.json summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details.json pre {
+  margin: 8px 0 0; padding: 10px; background: #0a0e14; border: 1px solid var(--line);
+  border-radius: 6px; overflow: auto; max-height: 300px; font: 12px/1.5 var(--mono);
+}
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+.form-error {
+  margin-top: 12px; padding: 10px 12px; border: 1px solid #7a2d33; background: #2a1215;
+  color: #ffc9c9; border-radius: 6px; overflow-wrap: anywhere;
+}
+.form-error[hidden] { display: none; }
+.form-error strong { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px; }
+.form-error code { font: 13px var(--mono); white-space: pre-wrap; }
+.form-ok { color: var(--good); font-size: 13px; }
+
+.rule {
+  border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: #111823;
+}
+.rule + .rule { margin-top: 10px; }
+.rule-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rule-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.rule-head .badge { margin-left: auto; }
+.rule-symbols { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.sym {
+  font: 12px var(--mono); padding: 1px 7px; border-radius: 4px;
+  background: #1e2b44; border: 1px solid #34486f; white-space: nowrap;
+}
+.rule-cond { margin: 8px 0 0; color: #cdd5e5; overflow-wrap: anywhere; }
+.rule-meta { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.rule-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.backtest { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 10px; font-size: 13px; }
+.backtest ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+.backtest li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 0; border-bottom: 1px solid #1c2638; }
+.backtest .err { color: #ffc9c9; }
+
+.empty {
+  color: var(--muted); border: 1px dashed var(--line); border-radius: 6px;
+  padding: 18px; text-align: center;
+}
+
+.feed-card { position: sticky; top: 66px; }
+@media (max-width: 960px) { .feed-card { position: static; } }
+.feed-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 10px; }
+.feed-tools select { max-width: 190px; }
+.unseen {
+  margin-left: auto; font-size: 12px; text-transform: none; letter-spacing: 0;
+  display: inline-flex; align-items: center; gap: 8px; color: var(--muted);
+}
+.count {
+  display: inline-block; min-width: 24px; text-align: center; padding: 1px 7px;
+  border-radius: 999px; background: #20293a; color: var(--muted); font-weight: 600;
+}
+.count.has { background: var(--accent); color: var(--accent-ink); }
+#feed { list-style: none; margin: 0; padding: 0; height: min(68vh, 760px); overflow-y: auto; }
+@media (max-width: 960px) { #feed { height: 420px; } }
+.alert {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #111823;
+  margin-bottom: 8px;
+}
+.alert.fresh { animation: flash 4s ease-out forwards; }
+@keyframes flash {
+  from { background: #1d3b2f; border-color: var(--good); }
+  to { background: #111823; border-color: var(--line); }
+}
+@media (prefers-reduced-motion: reduce) { .alert.fresh { animation: none; border-color: var(--good); } }
+.alert-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.alert-head .rname { font-weight: 600; overflow-wrap: anywhere; }
+.alert-head time { margin-left: auto; color: var(--muted); font-size: 12px; }
+.vals { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.val {
+  display: inline-flex; gap: 6px; font-size: 12px; padding: 1px 8px;
+  background: #0f141d; border: 1px solid var(--line); border-radius: 4px;
+}
+.val .k { color: var(--muted); }
+.val .n { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Alert Engine</h1>
+  <div class="user-field">
+    <label for="user-id">Trader ID</label>
+    <input id="user-id" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. desk-1">
+  </div>
+  <div class="status" aria-label="Engine status">
+    <span><span class="dot" id="health-dot"></span><span id="health-text">Checking engine</span></span>
+    <span class="updated" id="updated">Not refreshed yet</span>
+    <button type="button" class="small" id="refresh-now">Refresh now</button>
+  </div>
+</header>
+<div id="banner" role="status" hidden></div>
+<div class="sr-only" id="announcer" aria-live="polite"></div>
+
+<main>
+  <div class="col">
+    <section class="card" aria-labelledby="builder-title">
+      <h2 id="builder-title">New rule</h2>
+      <div class="templates" id="templates"></div>
+      <form id="rule-form" novalidate>
+        <label class="field">Rule name
+          <input id="rule-name" type="text" maxlength="200" autocomplete="off" placeholder="e.g. EUR/USD breakout with low RSI">
+        </label>
+        <div class="field" style="margin-bottom:0">
+          <label for="symbol-input">Symbols</label>
+          <div class="chips-box" id="chips-box">
+            <span id="chips" style="display:contents"></span>
+            <input id="symbol-input" type="text" autocomplete="off" spellcheck="false" list="symbol-list"
+                   placeholder="Type a symbol and press Enter">
+          </div>
+          <datalist id="symbol-list"></datalist>
+        </div>
+        <div class="suggest" id="suggest"></div>
+
+        <div class="builder-label">Fire when</div>
+        <div id="builder"></div>
+
+        <div class="mode-row">
+          <span class="badge stream" id="mode-badge"></span>
+          <span class="hint" id="mode-hint" style="margin:0"></span>
+        </div>
+        <p class="summary" id="summary"></p>
+        <details class="json">
+          <summary>Exact JSON that will be sent</summary>
+          <pre id="json-view"></pre>
+        </details>
+
+        <div class="actions">
+          <button type="submit" class="primary" id="create-btn">Create rule</button>
+          <button type="button" id="reset-btn">Clear form</button>
+          <span class="form-ok" id="form-ok" role="status"></span>
+        </div>
+        <div class="form-error" id="form-error" role="alert" hidden></div>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="rules-title">
+      <h2 id="rules-title">Active rules <span class="count" id="rules-count">0</span></h2>
+      <div id="rules"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card feed-card" aria-labelledby="feed-title">
+      <h2 id="feed-title">
+        Alert feed
+        <span class="unseen">
+          <span class="count" id="unseen-count" aria-live="off">0</span> unseen
+          <button type="button" class="small" id="mark-seen">Mark seen</button>
+        </span>
+      </h2>
+      <div class="feed-tools">
+        <label class="mini">Rule <select id="filter-rule"></select></label>
+        <label class="mini">Symbol <select id="filter-symbol"></select></label>
+      </div>
+      <ul id="feed" aria-label="Fired alerts, newest first"></ul>
+    </section>
+  </div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  const POLL_MS = 4000;
+  const REQUEST_TIMEOUT_MS = 8000;
+  const FEED_LIMIT = 300;
+  const FRESH_MS = 4000;
+  const STORAGE_KEY = "alertEngine.userId";
+  const STREAM_INTERVALS = ["1min", "5min", "1h"];
+  const ALL_INTERVALS = ["1min", "5min", "1h", "1day"];
+  const SYMBOL_SUGGESTIONS = [
+    "EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH/USD",
+    "AAPL", "MSFT", "NVDA", "TSLA", "EVAL:A"
+  ];
+  const FIELD_EXAMPLES = [
+    "statistics.valuations_metrics.trailing_pe",
+    "earnings.earnings.0.surprise_prc"
+  ];
+  const OPERATORS = [
+    ["gt", "is above"],
+    ["gte", "is at or above"],
+    ["lt", "is below"],
+    ["lte", "is at or below"],
+    ["crosses_above", "crosses above"],
+    ["crosses_below", "crosses below"]
+  ];
+  const OPERATOR_WORDS = Object.fromEntries(OPERATORS);
+  const SERIES_TYPES = ["close", "open", "high", "low"];
+  const OPERAND_KINDS = [
+    ["price", "Price"], ["value", "Number"], ["indicator", "Indicator"], ["field", "Fundamental field"]
+  ];
+
+  const period = (def) => ({ key: "time_period", label: "Period", def, min: 2, max: 200, step: 1 });
+  const INDICATORS = {
+    sma: { label: "SMA", params: [period(9)] },
+    ema: { label: "EMA", params: [period(9)] },
+    rsi: { label: "RSI", params: [period(14)] },
+    roc: { label: "ROC", params: [{ key: "time_period", label: "Period", def: 9, min: 1, max: 200, step: 1 }] },
+    macd: {
+      label: "MACD",
+      params: [
+        { key: "fast_period", label: "Fast", def: 12, min: 1, max: 200, step: 1 },
+        { key: "slow_period", label: "Slow", def: 26, min: 2, max: 200, step: 1 },
+        { key: "signal_period", label: "Signal", def: 9, min: 1, max: 200, step: 1 }
+      ],
+      outputs: [["macd", "MACD line"], ["macd_signal", "Signal line"], ["macd_hist", "Histogram"]]
+    },
+    bbands: {
+      label: "Bollinger Bands",
+      params: [
+        period(20),
+        { key: "sd", label: "Std dev", def: 2, min: 0.1, max: 10, step: 0.1 }
+      ],
+      outputs: [["upper_band", "Upper band"], ["middle_band", "Middle band"], ["lower_band", "Lower band"]]
+    }
+  };
+  const CUSTOM = "__custom";
+
+  let nextId = 1;
+  const newId = () => "n" + nextId++;
+
+  const state = {
+    user: "",
+    generation: 0,
+    rules: [],
+    alerts: new Map(),
+    cursor: null,
+    loadedAlerts: false,
+    unseen: 0,
+    fresh: new Map(),
+    filterRule: "",
+    filterSymbol: "",
+    health: "unknown",
+    lastOk: null,
+    errors: {},
+    backtests: new Map(),
+    confirmDelete: null,
+    symbols: [],
+    ruleName: "",
+    tree: null,
+    creating: false
+  };
+
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [key, val] of Object.entries(props || {})) {
+      if (val === undefined || val === null || val === false) continue;
+      if (key === "class") el.className = val;
+      else if (key === "text") el.textContent = val;
+      else if (key.startsWith("on")) el.addEventListener(key.slice(2), val);
+      else if (key === "value" || key === "checked" || key === "disabled" || key === "selected") el[key] = val;
+      else el.setAttribute(key, val === true ? "" : val);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return el;
+  }
+
+  function select(options, current, onChange, label) {
+    const el = h("select", { "aria-label": label });
+    for (const opt of options) {
+      const [value, text, disabled] = Array.isArray(opt) ? opt : [opt, opt];
+      el.append(h("option", { value, text, disabled: !!disabled, selected: value === current }));
+    }
+    el.value = current;
+    el.addEventListener("change", () => onChange(el.value));
+    return el;
+  }
+
+  function withFocusKept(container, render) {
+    const active = document.activeElement;
+    const fid = active && container.contains(active) ? active.getAttribute("data-fid") : null;
+    render();
+    if (fid) {
+      const again = container.querySelector('[data-fid="' + CSS.escape(fid) + '"]');
+      if (again) again.focus();
+    }
+  }
+
+  function fmtNumber(value) {
+    if (typeof value !== "number" || !isFinite(value)) return String(value);
+    const rounded = Number(value.toPrecision(8));
+    return rounded.toLocaleString(undefined, { maximumFractionDigits: 8 });
+  }
+
+  const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+  function fmtTime(iso) {
+    if (DATE_ONLY.test(iso)) return iso;
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  }
+
+  function timeEl(iso) {
+    return h("time", { datetime: iso, title: "UTC " + iso, text: fmtTime(iso) });
+  }
+
+  function indicatorParamNames(ind) {
+    const skip = new Set(["name", "interval", "output", "series_type"]);
+    return Object.keys(ind).filter((k) => !skip.has(k));
+  }
+
+  function describeOperand(o) {
+    if (o.price) return "price";
+    if (Object.prototype.hasOwnProperty.call(o, "value")) return fmtNumber(o.value);
+    if (o.field) return "fundamental " + o.field;
+    if (o.indicator) {
+      const ind = o.indicator;
+      const spec = INDICATORS[ind.name];
+      const name = spec ? spec.label : String(ind.name).toUpperCase();
+      const params = indicatorParamNames(ind).map((k) => ind[k]).join(", ");
+      let text = name + (params ? "(" + params + ")" : "");
+      if (ind.output) text += " " + String(ind.output).replace(/_/g, " ");
+      if (ind.series_type) text += " of " + ind.series_type;
+      return text + " on " + ind.interval;
+    }
+    return "?";
+  }
+
+  function describeCondition(c, nested) {
+    if (!c) return "";
+    const group = c.all || c.any;
+    if (group) {
+      const word = c.all ? " AND " : " OR ";
+      const parts = group.map((child) => describeCondition(child, true));
+      const text = parts.join(word);
+      return nested && parts.length > 1 ? "(" + text + ")" : text;
+    }
+    return describeOperand(c.left) + " " + (OPERATOR_WORDS[c.op] || c.op) + " " + describeOperand(c.right);
+  }
+
+  function conditionUsesDaily(c) {
+    const group = c.all || c.any;
+    if (group) return group.some(conditionUsesDaily);
+    return [c.left, c.right].some((o) => o.field || (o.indicator && o.indicator.interval === "1day"));
+  }
+
+  function conditionUsesStreamIndicator(c) {
+    const group = c.all || c.any;
+    if (group) return group.some(conditionUsesStreamIndicator);
+    return [c.left, c.right].some((o) => o.indicator && STREAM_INTERVALS.includes(o.indicator.interval));
+  }
+
+  function ruleMode(rule) {
+    if (rule.mode === "stream" || rule.mode === "daily") return rule.mode;
+    return conditionUsesDaily(rule.condition) ? "daily" : "stream";
+  }
+
+  function prettyKey(key) {
+    const m = /^indicator:([a-z0-9_]+)\/([^?]+)\??(.*)$/.exec(key);
+    if (!m) return key === "price" ? "Price" : key;
+    const spec = INDICATORS[m[1]];
+    const params = new URLSearchParams(m[3]);
+    const output = params.get("output");
+    const nums = [...params.entries()]
+      .filter(([k]) => !["output", "series_type"].includes(k)).map(([, v]) => v).join(", ");
+    let text = (spec ? spec.label : m[1].toUpperCase()) + (nums ? "(" + nums + ")" : "");
+    if (output) text += " " + output.replace(/_/g, " ");
+    return text + " " + m[2];
+  }
+
+  function newOperand(kind) {
+    const op = { kind, value: "", name: "rsi", custom: "", interval: "5min", series: "close", output: "", path: "", params: {} };
+    resetIndicator(op, "rsi");
+    return op;
+  }
+
+  function resetIndicator(op, name) {
+    op.name = name;
+    const spec = INDICATORS[name];
+    op.params = {};
+    if (spec) {
+      for (const p of spec.params) op.params[p.key] = String(p.def);
+      op.output = spec.outputs ? spec.outputs[0][0] : "";
+    } else {
+      op.params = { time_period: "" };
+      op.output = "";
+    }
+  }
+
+  const price = () => newOperand("price");
+  const num = (v) => Object.assign(newOperand("value"), { value: String(v) });
+  const ind = (name, interval, params) => {
+    const o = newOperand("indicator");
+    resetIndicator(o, name);
+    o.interval = interval;
+    Object.assign(o.params, params || {});
+    return o;
+  };
+  const fld = (path) => Object.assign(newOperand("field"), { path });
+  const cmp = (left, op, right) => ({ id: newId(), type: "cmp", left, op, right });
+  const grp = (op, ...children) => ({ id: newId(), type: "group", op, children });
+
+  const TEMPLATES = [
+    {
+      label: "Price crosses a level",
+      name: "EUR/USD crosses above 1.085",
+      symbols: ["EUR/USD"],
+      tree: () => grp("all", cmp(price(), "crosses_above", num(1.085)))
+    },
+    {
+      label: "RSI oversold + price",
+      name: "RSI oversold near support",
+      symbols: ["EUR/USD"],
+      tree: () => grp("all",
+        cmp(ind("rsi", "5min", { time_period: "14" }), "lt", num(30)),
+        cmp(price(), "lt", num(1.08)))
+    },
+    {
+      label: "Price crosses its average",
+      name: "Price crosses above 20-period SMA",
+      symbols: ["BTC/USD"],
+      tree: () => grp("all", cmp(price(), "crosses_above", ind("sma", "5min", { time_period: "20" })))
+    },
+    {
+      label: "Earnings beat + price",
+      name: "Earnings beat while price holds",
+      symbols: ["AAPL"],
+      tree: () => grp("all",
+        cmp(fld("earnings.earnings.0.surprise_prc"), "gt", num(5)),
+        cmp(price(), "gt", num(150)))
+    }
+  ];
+
+  function forEachOperand(node, fn) {
+    if (node.type === "group") node.children.forEach((c) => forEachOperand(c, fn));
+    else { fn(node.left, node, "left"); fn(node.right, node, "right"); }
+  }
+
+  function operandsOf(tree) {
+    const list = [];
+    forEachOperand(tree, (o) => list.push(o));
+    return list;
+  }
+
+  function allowedIntervals(tree, self) {
+    const othersUseField = operandsOf(tree).some((o) => o !== self && o.kind === "field");
+    return othersUseField ? ["1day"] : ALL_INTERVALS;
+  }
+
+  function coerceFamily(tree, source) {
+    const daily = source.interval === "1day";
+    for (const o of operandsOf(tree)) {
+      if (o === source || o.kind !== "indicator") continue;
+      if (daily) o.interval = "1day";
+      else if (o.interval === "1day") o.interval = source.interval;
+    }
+  }
+
+  function toCondition(node, errors, path) {
+    if (node.type === "group") {
+      if (node.children.length === 0) errors.push("An " + (node.op === "all" ? "ALL" : "ANY") + " group needs at least one condition.");
+      return { [node.op]: node.children.map((c, i) => toCondition(c, errors, path + "." + i)) };
+    }
+    return {
+      left: toOperand(node.left, errors, "left operand"),
+      op: node.op,
+      right: toOperand(node.right, errors, "right operand")
+    };
+  }
+
+  function toOperand(o, errors, where) {
+    if (o.kind === "price") return { price: {} };
+    if (o.kind === "value") {
+      const n = o.value === "" ? NaN : Number(o.value);
+      if (!isFinite(n)) { errors.push("Enter a number for the " + where + "."); return { value: null }; }
+      return { value: n };
+    }
+    if (o.kind === "field") {
+      const path = o.path.trim();
+      if (!path) errors.push("Enter a field path for the " + where + ".");
+      return { field: path };
+    }
+    const out = { name: o.name === CUSTOM ? o.custom.trim() : o.name, interval: o.interval };
+    if (!out.name) errors.push("Enter an indicator name for the " + where + ".");
+    const spec = INDICATORS[o.name];
+    if (spec) {
+      for (const p of spec.params) {
+        const n = Number(o.params[p.key]);
+        if (o.params[p.key] === "" || !isFinite(n)) errors.push(p.label + " must be a number for the " + where + ".");
+        else out[p.key] = n;
+      }
+      if (spec.outputs) out.output = o.output;
+      if (o.series !== "close") out.series_type = o.series;
+    } else if (o.params.time_period !== "" && isFinite(Number(o.params.time_period))) {
+      out.time_period = Number(o.params.time_period);
+    }
+    return { indicator: out };
+  }
+
+  function buildPayload() {
+    const errors = [];
+    const condition = toCondition(state.tree, errors, "condition");
+    if (state.symbols.length === 0) errors.push("Add at least one symbol.");
+    const payload = {};
+    if (state.ruleName.trim()) payload.name = state.ruleName.trim();
+    payload.symbols = state.symbols.slice();
+    payload.condition = condition;
+    const usesDaily = conditionUsesDaily(condition);
+    const usesStream = conditionUsesStreamIndicator(condition);
+    if (usesDaily && usesStream) errors.push("Daily and stream intervals cannot be mixed in one rule.");
+    const mode = usesDaily && usesStream ? "mixed" : usesDaily ? "daily" : "stream";
+    return { payload, errors, mode };
+  }
+
+  const els = {};
+  for (const id of ["user-id", "health-dot", "health-text", "updated", "refresh-now", "banner", "announcer",
+    "templates", "rule-form", "rule-name", "chips", "symbol-input", "symbol-list", "suggest", "builder",
+    "mode-badge", "mode-hint", "summary", "json-view", "create-btn", "reset-btn", "form-ok", "form-error",
+    "rules", "rules-count", "unseen-count", "mark-seen", "filter-rule", "filter-symbol", "feed", "chips-box"]) {
+    els[id] = document.getElementById(id);
+  }
+
+  function renderSymbols() {
+    withFocusKept(els.chips, () => {
+      els.chips.replaceChildren(...state.symbols.map((s) =>
+        h("span", { class: "chip" }, s,
+          h("button", { type: "button", "aria-label": "Remove " + s, "data-fid": "chip:" + s,
+            onclick: () => { state.symbols = state.symbols.filter((x) => x !== s); renderSymbols(); renderMeta(); els["symbol-input"].focus(); } }, "×"))));
+    });
+    els.suggest.replaceChildren(
+      h("span", { text: "Suggestions:" }),
+      ...SYMBOL_SUGGESTIONS.filter((s) => !state.symbols.includes(s)).map((s) =>
+        h("button", { type: "button", onclick: () => addSymbol(s) }, "+ " + s)));
+  }
+
+  function addSymbol(raw) {
+    const s = raw.trim().toUpperCase();
+    if (!s || state.symbols.includes(s) || state.symbols.length >= 100) return;
+    state.symbols.push(s);
+    renderSymbols();
+    renderMeta();
+  }
+
+  function commitSymbolInput() {
+    for (const part of els["symbol-input"].value.split(",")) addSymbol(part);
+    els["symbol-input"].value = "";
+  }
+
+  function onModelChange(structural) {
+    if (structural) renderBuilder();
+    renderMeta();
+  }
+
+  function renderBuilder() {
+    withFocusKept(els.builder, () => {
+      els.builder.replaceChildren(renderGroup(state.tree, null));
+    });
+  }
+
+  function renderGroup(node, parent) {
+    const head = h("div", { class: "group-head" },
+      select([["all", "ALL of these are true"], ["any", "ANY of these is true"]], node.op,
+        (v) => { node.op = v; onModelChange(false); }, "Group type"),
+      h("span", { class: "spacer" }),
+      h("button", { type: "button", class: "small", "data-fid": node.id + ":add-cmp",
+        onclick: () => { node.children.push(cmp(price(), "gt", num(""))); onModelChange(true); } }, "+ Condition"),
+      h("button", { type: "button", class: "small", "data-fid": node.id + ":add-grp",
+        onclick: () => { node.children.push(grp("any", cmp(price(), "gt", num("")))); onModelChange(true); } }, "+ Group"),
+      parent && h("button", { type: "button", class: "small danger", "data-fid": node.id + ":rm",
+        onclick: () => { parent.children = parent.children.filter((c) => c !== node); onModelChange(true); } }, "Remove group"));
+    const body = node.children.length
+      ? h("div", { class: "children" }, node.children.map((c) => c.type === "group" ? renderGroup(c, node) : renderLeaf(c, node)))
+      : h("div", { class: "empty-group", text: "Empty group. Add a condition." });
+    return h("div", { class: "group", role: "group", "aria-label": node.op === "all" ? "All of" : "Any of" }, head, body);
+  }
+
+  function renderLeaf(node, parent) {
+    return h("div", { class: "leaf" },
+      renderOperand(node.left, node, "Left"),
+      select(OPERATORS, node.op, (v) => { node.op = v; onModelChange(false); }, "Operator"),
+      renderOperand(node.right, node, "Right"),
+      h("button", { type: "button", class: "small danger leaf-remove", "aria-label": "Remove condition", "data-fid": node.id + ":rm",
+        onclick: () => { parent.children = parent.children.filter((c) => c !== node); onModelChange(true); } }, "Remove"));
+  }
+
+  function renderOperand(o, leaf, side) {
+    const fid = leaf.id + ":" + side;
+    const kindSelect = select(OPERAND_KINDS, o.kind, (kind) => {
+      o.kind = kind;
+      if (kind === "field") {
+        for (const other of operandsOf(state.tree)) if (other.kind === "indicator") other.interval = "1day";
+      }
+      if (kind === "indicator") {
+        const allowed = allowedIntervals(state.tree, o);
+        if (!allowed.includes(o.interval)) o.interval = allowed[0];
+      }
+      onModelChange(true);
+    }, side + " operand type");
+    kindSelect.setAttribute("data-fid", fid + ":kind");
+    const box = h("div", { class: "operand" }, kindSelect);
+
+    if (o.kind === "value") {
+      box.append(h("input", { type: "number", step: "any", value: o.value, placeholder: "e.g. 1.085",
+        "aria-label": side + " number", "data-fid": fid + ":value",
+        oninput: (e) => { o.value = e.target.value; renderMeta(); } }));
+    } else if (o.kind === "field") {
+      const listId = "fields-" + fid.replace(":", "-");
+      box.append(
+        h("input", { type: "text", value: o.path, list: listId, spellcheck: "false", autocomplete: "off", size: 34,
+          placeholder: FIELD_EXAMPLES[0], "aria-label": side + " fundamental field path", "data-fid": fid + ":path",
+          oninput: (e) => { o.path = e.target.value; renderMeta(); } }),
+        h("datalist", { id: listId }, FIELD_EXAMPLES.map((v) => h("option", { value: v }))));
+    } else if (o.kind === "indicator") {
+      renderIndicatorFields(box, o, fid, side);
+    }
+    return box;
+  }
+
+  function renderIndicatorFields(box, o, fid, side) {
+    const allowed = allowedIntervals(state.tree, o);
+    const dailyOk = allowed.includes("1day");
+    const names = Object.entries(INDICATORS).map(([k, v]) => [k, v.label]);
+    if (dailyOk) names.push([CUSTOM, "Other (1day)"]);
+    const nameSel = select(names, o.name, (v) => { resetIndicator(o, v); if (v === CUSTOM) o.interval = "1day"; onModelChange(true); }, side + " indicator");
+    nameSel.setAttribute("data-fid", fid + ":name");
+    box.append(nameSel);
+
+    if (o.name === CUSTOM) {
+      box.append(h("input", { type: "text", value: o.custom, placeholder: "e.g. adx", size: 10, spellcheck: "false",
+        "aria-label": side + " indicator name", "data-fid": fid + ":custom",
+        oninput: (e) => { o.custom = e.target.value; renderMeta(); } }));
+    }
+
+    const intervalSel = select(allowed, o.interval, (v) => {
+      o.interval = v;
+      coerceFamily(state.tree, o);
+      onModelChange(true);
+    }, side + " interval");
+    intervalSel.setAttribute("data-fid", fid + ":interval");
+    box.append(intervalSel);
+
+    const spec = INDICATORS[o.name];
+    const params = spec ? spec.params : [{ key: "time_period", label: "Period", def: "", min: 1, max: 1000, step: 1 }];
+    for (const p of params) {
+      box.append(h("label", { class: "mini" }, p.label,
+        h("input", { type: "number", min: p.min, max: p.max, step: p.step, value: o.params[p.key] || "",
+          placeholder: p.def === "" ? "optional" : "", style: "width:78px", "data-fid": fid + ":p:" + p.key,
+          oninput: (e) => { o.params[p.key] = e.target.value; renderMeta(); } })));
+    }
+    if (spec && spec.outputs) {
+      box.append(h("label", { class: "mini" }, "Output",
+        select(spec.outputs, o.output, (v) => { o.output = v; renderMeta(); }, side + " output")));
+    }
+    if (spec) {
+      box.append(h("label", { class: "mini" }, "Source",
+        select(SERIES_TYPES, o.series, (v) => { o.series = v; renderMeta(); }, side + " price source")));
+    }
+  }
+
+  function renderMeta() {
+    const { payload, errors, mode } = buildPayload();
+    const badge = els["mode-badge"];
+    badge.className = "badge " + mode;
+    badge.textContent = mode === "daily" ? "Daily rule (evaluated on closed daily candles)"
+      : mode === "mixed" ? "Mixed intervals: not allowed"
+      : "Stream rule (evaluated on every tick)";
+    els["mode-hint"].textContent = mode === "daily"
+      ? "A fundamental field or a 1day indicator makes the whole rule daily."
+      : mode === "mixed" ? "Use only 1day indicators, or only 1min / 5min / 1h."
+      : "Price-only rules run on live ticks and can still be backtested on daily closes.";
+    const summaryCondition = describeCondition(payload.condition, false).replace(/null/g, "?");
+    const where = payload.symbols.length ? payload.symbols.join(", ") : "(no symbols yet)";
+    els.summary.textContent = "Alert me on " + where + " when " + summaryCondition + ".";
+    els["json-view"].textContent = JSON.stringify(payload, null, 2);
+    els["form-ok"].textContent = "";
+  }
+
+  function showFormError(message) {
+    const box = els["form-error"];
+    if (!message) { box.hidden = true; box.replaceChildren(); return; }
+    box.replaceChildren(h("strong", { text: "The engine says" }), h("code", { text: message }));
+    box.hidden = false;
+  }
+
+  async function api(path, options) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(path, Object.assign({ signal: ctrl.signal, headers: { Accept: "application/json" } }, options));
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const userPath = () => "users/" + encodeURIComponent(state.user);
+
+  function failure(res) {
+    return res.data && res.data.error ? res.data.error : "HTTP " + res.status;
+  }
+
+  async function submitRule(event) {
+    event.preventDefault();
+    commitSymbolInput();
+    renderSymbols();
+    showFormError("");
+    if (!state.user) { showFormError("Enter a trader ID in the header first."); return; }
+    const { payload, errors } = buildPayload();
+    if (errors.length) { showFormError(errors.join("\n")); return; }
+    state.creating = true;
+    els["create-btn"].disabled = true;
+    const generation = state.generation;
+    try {
+      const res = await api(userPath() + "/rules", {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (generation !== state.generation) return;
+      if (res.ok) {
+        els["form-ok"].textContent = "Rule created.";
+        await refreshAll(true);
+        els["rules"].scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else {
+        showFormError(failure(res));
+      }
+    } catch (e) {
+      showFormError("Could not reach the engine. Check your connection and try again.");
+    } finally {
+      state.creating = false;
+      els["create-btn"].disabled = false;
+    }
+  }
+
+  async function deleteRule(rule) {
+    const generation = state.generation;
+    try {
+      const res = await api(userPath() + "/rules/" + encodeURIComponent(rule.rule_id), { method: "DELETE" });
+      if (generation !== state.generation) return;
+      if (res.ok || res.status === 404) {
+        state.rules = state.rules.filter((r) => r.rule_id !== rule.rule_id);
+        state.backtests.delete(rule.rule_id);
+      } else {
+        state.errors.delete = "Could not delete \"" + (rule.name || rule.rule_id) + "\": " + failure(res);
+      }
+    } catch (e) {
+      state.errors.delete = "Could not reach the engine to delete the rule.";
+    }
+    state.confirmDelete = null;
+    renderAll();
+  }
+
+  async function runBacktest(rule) {
+    state.backtests.set(rule.rule_id, { status: "loading" });
+    renderRules();
+    const generation = state.generation;
+    let result;
+    try {
+      const res = await api(userPath() + "/rules/" + encodeURIComponent(rule.rule_id) + "/backtest?days=30");
+      result = res.ok ? { status: "done", alerts: (res.data && res.data.alerts) || [] }
+        : { status: "error", message: failure(res) };
+    } catch (e) {
+      result = { status: "error", message: "Could not reach the engine." };
+    }
+    if (generation !== state.generation) return;
+    state.backtests.set(rule.rule_id, result);
+    renderRules();
+  }
+
+  function ruleStats(ruleId) {
+    let count = 0;
+    let last = null;
+    for (const a of state.alerts.values()) {
+      if (a.rule_id !== ruleId) continue;
+      count++;
+      if (last === null || Date.parse(a.triggered_at) > Date.parse(last)) last = a.triggered_at;
+    }
+    return { count, last };
+  }
+
+  function renderBacktest(rule) {
+    const bt = state.backtests.get(rule.rule_id);
+    if (!bt) return null;
+    if (bt.status === "loading") return h("div", { class: "backtest", role: "status", text: "Running backtest over the last 30 days..." });
+    if (bt.status === "error") {
+      return h("div", { class: "backtest" }, h("div", { class: "err", role: "alert", text: bt.message }));
+    }
+    if (!bt.alerts.length) {
+      return h("div", { class: "backtest", text: "Backtest, last 30 days: this rule would not have fired." });
+    }
+    return h("div", { class: "backtest" },
+      h("div", { text: "Backtest, last 30 days: would have fired " + bt.alerts.length + (bt.alerts.length === 1 ? " time" : " times") }),
+      h("ul", null, bt.alerts.map((a) => h("li", null,
+        h("strong", { text: fmtTime(a.triggered_at) }),
+        h("span", { class: "sym", text: a.symbol }),
+        valueChips(a.values)))));
+  }
+
+  function valueChips(values) {
+    return h("span", { class: "vals", style: "margin-top:0" }, Object.entries(values || {}).map(([k, v]) =>
+      h("span", { class: "val" }, h("span", { class: "k", text: prettyKey(k) }), h("span", { class: "n", text: fmtNumber(v) }))));
+  }
+
+  function renderRule(rule) {
+    const mode = ruleMode(rule);
+    const stats = ruleStats(rule.rule_id);
+    const confirming = state.confirmDelete === rule.rule_id;
+    const bt = state.backtests.get(rule.rule_id);
+    const title = rule.name || "Untitled rule";
+    return h("article", { class: "rule", "aria-label": title },
+      h("div", { class: "rule-head" },
+        h("span", { class: "rule-name", text: title }),
+        h("span", { class: "badge " + mode, title: mode === "daily" ? "Evaluated on closed daily candles" : "Evaluated on every tick",
+          text: mode === "daily" ? "Daily" : "Stream" })),
+      h("div", { class: "rule-symbols" }, rule.symbols.map((s) => h("span", { class: "sym", text: s }))),
+      h("p", { class: "rule-cond", text: "When " + describeCondition(rule.condition, false) }),
+      h("div", { class: "rule-meta" },
+        stats.count ? ["Fired " + stats.count + (stats.count === 1 ? " time" : " times") + ", last ", timeEl(stats.last)] : "Has not fired yet"),
+      h("div", { class: "rule-actions" },
+        h("button", { type: "button", class: "small", "data-fid": "bt:" + rule.rule_id, disabled: bt && bt.status === "loading",
+          onclick: () => runBacktest(rule) }, "Backtest 30 days"),
+        confirming
+          ? [h("button", { type: "button", class: "small danger solid", "data-fid": "del-yes:" + rule.rule_id, onclick: () => deleteRule(rule) }, "Confirm delete"),
+             h("button", { type: "button", class: "small", "data-fid": "del-no:" + rule.rule_id,
+               onclick: () => { state.confirmDelete = null; renderRules(); } }, "Cancel")]
+          : h("button", { type: "button", class: "small danger", "data-fid": "del:" + rule.rule_id,
+              "aria-label": "Delete rule " + title,
+              onclick: () => { state.confirmDelete = rule.rule_id; renderRules(); } }, "Delete")),
+      renderBacktest(rule));
+  }
+
+  let rulesSignature = "";
+  function renderRules() {
+    const sorted = state.rules.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const signature = JSON.stringify([sorted, [...state.alerts.keys()].length, [...state.backtests], state.confirmDelete,
+      sorted.map((r) => ruleStats(r.rule_id).last)]);
+    els["rules-count"].textContent = String(sorted.length);
+    if (signature === rulesSignature) return;
+    rulesSignature = signature;
+    withFocusKept(els.rules, () => {
+      if (!state.user) {
+        els.rules.replaceChildren(h("div", { class: "empty", text: "Enter a trader ID in the header to see your rules." }));
+      } else if (!sorted.length) {
+        els.rules.replaceChildren(h("div", { class: "empty" },
+          h("strong", { text: "No active rules yet." }), h("br"), "Pick a template above, or build a condition and press Create rule."));
+      } else {
+        els.rules.replaceChildren(...sorted.map(renderRule));
+      }
+    });
+  }
+
+  function ruleNameFor(ruleId) {
+    const rule = state.rules.find((r) => r.rule_id === ruleId);
+    if (!rule) return "Deleted rule";
+    return rule.name || "Untitled rule";
+  }
+
+  function refreshFilters() {
+    const ruleIds = [...new Set([...state.alerts.values()].map((a) => a.rule_id))];
+    const symbols = [...new Set([...state.alerts.values()].map((a) => a.symbol))].sort();
+    const ruleOptions = [["", "All rules"], ...ruleIds.map((id) => [id, ruleNameFor(id)])];
+    const symbolOptions = [["", "All symbols"], ...symbols.map((s) => [s, s])];
+    fillSelect(els["filter-rule"], ruleOptions, state.filterRule);
+    fillSelect(els["filter-symbol"], symbolOptions, state.filterSymbol);
+  }
+
+  function fillSelect(el, options, current) {
+    const signature = JSON.stringify(options);
+    if (el.dataset.signature !== signature) {
+      el.dataset.signature = signature;
+      el.replaceChildren(...options.map(([value, text]) => h("option", { value, text })));
+    }
+    el.value = options.some(([v]) => v === current) ? current : "";
+  }
+
+  function renderFeed() {
+    refreshFilters();
+    const feed = els.feed;
+    const items = [...state.alerts.values()]
+      .filter((a) => (!state.filterRule || a.rule_id === state.filterRule) && (!state.filterSymbol || a.symbol === state.filterSymbol))
+      .sort((a, b) => Date.parse(b.detected_at) - Date.parse(a.detected_at) || (a.alert_id < b.alert_id ? 1 : -1))
+      .slice(0, FEED_LIMIT);
+    const heightBefore = feed.scrollHeight;
+    const topBefore = feed.scrollTop;
+    const now = Date.now();
+    if (!items.length) {
+      const filtered = state.filterRule || state.filterSymbol;
+      feed.replaceChildren(h("li", { class: "empty" },
+        filtered ? [h("strong", { text: "No alerts match these filters." }), h("br"),
+          h("button", { type: "button", class: "small", onclick: () => { state.filterRule = ""; state.filterSymbol = ""; renderFeed(); } }, "Clear filters")]
+          : state.alerts.size === 0 && state.rules.length === 0
+            ? [h("strong", { text: "Nothing has fired yet." }), h("br"), "Create a rule on the left. Alerts appear here within seconds of firing."]
+            : [h("strong", { text: "Nothing has fired yet." }), h("br"), "Your rules are being watched. New alerts show up here automatically."]));
+    } else {
+      feed.replaceChildren(...items.map((a) => {
+        const expiry = state.fresh.get(a.alert_id);
+        const isFresh = expiry && expiry > now;
+        return h("li", { class: "alert" + (isFresh ? " fresh" : ""),
+          style: isFresh ? "animation-delay:-" + (FRESH_MS - (expiry - now)) + "ms" : null },
+          h("div", { class: "alert-head" },
+            h("span", { class: "rname", text: ruleNameFor(a.rule_id) }),
+            h("span", { class: "sym", text: a.symbol }),
+            timeEl(a.triggered_at)),
+          valueChips(a.values));
+      }));
+      if (topBefore > 0) feed.scrollTop = topBefore + (feed.scrollHeight - heightBefore);
+    }
+    els["unseen-count"].textContent = String(state.unseen);
+    els["unseen-count"].classList.toggle("has", state.unseen > 0);
+    document.title = (state.unseen > 0 ? "(" + state.unseen + ") " : "") + "Alert Engine";
+  }
+
+  function renderStatus() {
+    const dot = els["health-dot"];
+    dot.className = "dot" + (state.health === "ok" ? " ok" : state.health === "down" ? " down" : "");
+    els["health-text"].textContent = state.health === "ok" ? "Engine online"
+      : state.health === "down" ? "Engine unreachable" : "Checking engine";
+    els.updated.textContent = state.lastOk
+      ? "Updated " + state.lastOk.toLocaleTimeString()
+      : "Not refreshed yet";
+    const messages = Object.values(state.errors).filter(Boolean);
+    els.banner.hidden = messages.length === 0;
+    els.banner.textContent = messages.join(" ");
+  }
+
+  function renderAll() {
+    renderRules();
+    renderFeed();
+    renderStatus();
+  }
+
+  async function checkHealth(generation) {
+    try {
+      const res = await api("healthz");
+      if (generation !== state.generation) return;
+      state.health = res.ok ? "ok" : "down";
+      state.errors.health = res.ok ? "" : "The engine health check failed (HTTP " + res.status + "). Retrying.";
+    } catch (e) {
+      if (generation !== state.generation) return;
+      state.health = "down";
+      state.errors.health = "Cannot reach the engine. Retrying automatically.";
+    }
+  }
+
+  async function refreshRules(generation) {
+    if (!state.user) return false;
+    try {
+      const res = await api(userPath() + "/rules");
+      if (generation !== state.generation) return false;
+      if (!res.ok) { state.errors.rules = "Could not load rules: " + failure(res); return false; }
+      state.rules = (res.data && res.data.rules) || [];
+      state.errors.rules = "";
+      return true;
+    } catch (e) {
+      if (generation === state.generation) state.errors.rules = "Could not load rules. Retrying automatically.";
+      return false;
+    }
+  }
+
+  async function refreshAlerts(generation) {
+    if (!state.user) return false;
+    const since = state.cursor || "1970-01-01T00:00:00Z";
+    try {
+      const res = await api(userPath() + "/alerts?since=" + encodeURIComponent(since));
+      if (generation !== state.generation) return false;
+      if (!res.ok) { state.errors.alerts = "Could not load alerts: " + failure(res); return false; }
+      const incoming = (res.data && res.data.alerts) || [];
+      let added = 0;
+      for (const a of incoming) {
+        if (!state.alerts.has(a.alert_id)) {
+          state.alerts.set(a.alert_id, a);
+          if (state.loadedAlerts) {
+            added++;
+            state.fresh.set(a.alert_id, Date.now() + FRESH_MS);
+          }
+        }
+        if (!state.cursor || Date.parse(a.detected_at) > Date.parse(state.cursor)) state.cursor = a.detected_at;
+      }
+      state.loadedAlerts = true;
+      if (added) {
+        state.unseen += added;
+        els.announcer.textContent = added + (added === 1 ? " new alert" : " new alerts");
+      }
+      state.errors.alerts = "";
+      return true;
+    } catch (e) {
+      if (generation === state.generation) state.errors.alerts = "Could not load alerts. Retrying automatically.";
+      return false;
+    }
+  }
+
+  let timer = null;
+  let busy = false;
+  let again = false;
+
+  async function refreshAll(immediate) {
+    if (busy) { again = again || immediate; return; }
+    busy = true;
+    clearTimeout(timer);
+    const generation = state.generation;
+    try {
+      const [, rulesOk, alertsOk] = await Promise.all([checkHealth(generation), refreshRules(generation), refreshAlerts(generation)]);
+      if (generation === state.generation) {
+        if (rulesOk || alertsOk) state.lastOk = new Date();
+        delete state.errors.delete;
+        renderAll();
+      }
+    } finally {
+      busy = false;
+      if (again) { again = false; refreshAll(true); }
+      else timer = setTimeout(() => refreshAll(false), POLL_MS);
+    }
+  }
+
+  function setUser(raw) {
+    const user = raw.trim();
+    if (user === state.user && state.generation > 0) return;
+    state.user = user;
+    state.generation++;
+    state.rules = [];
+    state.alerts = new Map();
+    state.cursor = null;
+    state.loadedAlerts = false;
+    state.unseen = 0;
+    state.fresh = new Map();
+    state.filterRule = "";
+    state.filterSymbol = "";
+    state.backtests = new Map();
+    state.confirmDelete = null;
+    state.errors = {};
+    state.lastOk = null;
+    rulesSignature = "";
+    try { localStorage.setItem(STORAGE_KEY, user); } catch (e) { void e; }
+    showFormError("");
+    renderAll();
+    refreshAll(true);
+  }
+
+  function applyTemplate(t) {
+    state.ruleName = t.name;
+    state.symbols = t.symbols.slice();
+    state.tree = t.tree();
+    els["rule-name"].value = state.ruleName;
+    showFormError("");
+    renderSymbols();
+    renderBuilder();
+    renderMeta();
+  }
+
+  function resetForm() {
+    state.ruleName = "";
+    state.symbols = [];
+    state.tree = grp("all", cmp(price(), "gt", num("")));
+    els["rule-name"].value = "";
+    els["symbol-input"].value = "";
+    showFormError("");
+    renderSymbols();
+    renderBuilder();
+    renderMeta();
+  }
+
+  function init() {
+    els["symbol-list"].replaceChildren(...SYMBOL_SUGGESTIONS.map((s) => h("option", { value: s })));
+    els.templates.replaceChildren(h("span", { class: "lead", text: "Start from a template:" }),
+      ...TEMPLATES.map((t) => h("button", { type: "button", class: "small", onclick: () => applyTemplate(t) }, t.label)));
+
+    els["rule-name"].addEventListener("input", (e) => { state.ruleName = e.target.value; renderMeta(); });
+    els["symbol-input"].addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === ",") {
+        if (e.key === "Enter" && !e.target.value.trim()) return;
+        e.preventDefault();
+        commitSymbolInput();
+      } else if (e.key === "Backspace" && !e.target.value && state.symbols.length) {
+        state.symbols.pop();
+        renderSymbols();
+        renderMeta();
+      }
+    });
+    els["symbol-input"].addEventListener("blur", commitSymbolInput);
+    els["rule-form"].addEventListener("submit", submitRule);
+    els["reset-btn"].addEventListener("click", resetForm);
+    els["refresh-now"].addEventListener("click", () => refreshAll(true));
+    els["mark-seen"].addEventListener("click", () => { state.unseen = 0; renderFeed(); });
+    els.feed.addEventListener("pointerdown", () => { if (state.unseen) { state.unseen = 0; renderFeed(); } });
+    els["filter-rule"].addEventListener("change", (e) => { state.filterRule = e.target.value; renderFeed(); });
+    els["filter-symbol"].addEventListener("change", (e) => { state.filterSymbol = e.target.value; renderFeed(); });
+    const commitUser = () => setUser(els["user-id"].value);
+    els["user-id"].addEventListener("change", commitUser);
+    els["user-id"].addEventListener("keydown", (e) => { if (e.key === "Enter") commitUser(); });
+
+    resetForm();
+    let saved = "";
+    try { saved = localStorage.getItem(STORAGE_KEY) || ""; } catch (e) { void e; }
+    els["user-id"].value = saved || "demo-trader";
+    setUser(els["user-id"].value);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
